@@ -4,11 +4,12 @@ import type {
   CharacterMemory,
   CharacterProfile,
   ConversationThread,
+  VideoLesson,
   VocabItem,
 } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
 
-export const BACKUP_SCHEMA_VERSION = 2;
+export const BACKUP_SCHEMA_VERSION = 3;
 
 export function createBackupBundle(params: {
   settings: AppSettings;
@@ -17,6 +18,7 @@ export function createBackupBundle(params: {
   vocabulary: VocabItem[];
   memories?: CharacterMemory[];
   avatarOverrides?: Record<string, string>;
+  videoLessons?: VideoLesson[];
 }): BackupBundle {
   const { apiKey: _strippedApiKey, ...safeSettings } = params.settings;
   return {
@@ -28,6 +30,7 @@ export function createBackupBundle(params: {
     vocabulary: params.vocabulary,
     memories: params.memories ?? [],
     avatarOverrides: params.avatarOverrides ?? {},
+    videoLessons: params.videoLessons ?? [],
   };
 }
 
@@ -48,6 +51,7 @@ export function parseBackupBundle(rawJson: string): BackupBundle {
     parsed.avatarOverrides && typeof parsed.avatarOverrides === 'object'
       ? parsed.avatarOverrides
       : {};
+  const videoLessons = Array.isArray(parsed.videoLessons) ? parsed.videoLessons : [];
 
   const { apiKey: _defaultKey, ...defaultSafeSettings } = DEFAULT_SETTINGS;
   const mergedSettings = {
@@ -64,12 +68,13 @@ export function parseBackupBundle(rawJson: string): BackupBundle {
     vocabulary,
     memories,
     avatarOverrides,
+    videoLessons,
   };
 }
 
 /**
  * Non-destructive merge using hash maps/sets (O(n)) so existing records are preserved
- * and incoming newer records are cleanly integrated (v1 and v2 compatible).
+ * and incoming newer records are cleanly integrated (v1, v2, and v3 compatible).
  */
 export function mergeBackupData(
   current: {
@@ -78,6 +83,7 @@ export function mergeBackupData(
     vocabulary: VocabItem[];
     memories?: CharacterMemory[];
     avatarOverrides?: Record<string, string>;
+    videoLessons?: VideoLesson[];
   },
   incoming: BackupBundle
 ): {
@@ -86,12 +92,14 @@ export function mergeBackupData(
   vocabulary: VocabItem[];
   memories: CharacterMemory[];
   avatarOverrides: Record<string, string>;
+  videoLessons: VideoLesson[];
   stats: {
     addedCharacters: number;
     updatedThreads: number;
     addedVocab: number;
     updatedMemories: number;
     updatedAvatars: number;
+    addedVideos: number;
   };
 } {
   const charMap = new Map<string, CharacterProfile>();
@@ -149,13 +157,32 @@ export function mergeBackupData(
     }
   }
 
+  const videoMap = new Map<string, VideoLesson>();
+  for (const v of current.videoLessons ?? []) videoMap.set(v.id, v);
+  let addedVideos = 0;
+  for (const v of incoming.videoLessons ?? []) {
+    const existing = videoMap.get(v.id);
+    if (!existing || v.updatedAt > existing.updatedAt) {
+      videoMap.set(v.id, v);
+      addedVideos += 1;
+    }
+  }
+
   return {
     customCharacters: Array.from(charMap.values()),
     conversations: Array.from(threadMap.values()),
     vocabulary: mergedVocab.sort((a, b) => b.createdAt - a.createdAt),
     memories: Array.from(memMap.values()),
     avatarOverrides: mergedAvatars,
-    stats: { addedCharacters, updatedThreads, addedVocab, updatedMemories, updatedAvatars },
+    videoLessons: Array.from(videoMap.values()).sort((a, b) => b.updatedAt - a.updatedAt),
+    stats: {
+      addedCharacters,
+      updatedThreads,
+      addedVocab,
+      updatedMemories,
+      updatedAvatars,
+      addedVideos,
+    },
   };
 }
 

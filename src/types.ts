@@ -113,6 +113,30 @@ export interface VocabItem {
   lastReviewedAt?: number;
 }
 
+export interface TranscriptLine {
+  id: string;
+  startSec: number;
+  endSec: number;
+  text: string;
+  translation: string;
+  romanization?: string;
+  note?: string;
+}
+
+export interface VideoLesson {
+  id: string;
+  videoId: string;
+  url: string;
+  title: string;
+  language: LanguageCode;
+  startRange?: string;
+  endRange?: string;
+  sourceMode: 'youtube' | 'transcript';
+  lines: TranscriptLine[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface AppSettings {
   apiKey: string;
   model: string;
@@ -135,6 +159,7 @@ export interface BackupBundle {
   vocabulary: VocabItem[];
   memories?: CharacterMemory[];
   avatarOverrides?: Record<string, string>;
+  videoLessons?: VideoLesson[];
 }
 
 export const RECOMMENDED_MODELS = [

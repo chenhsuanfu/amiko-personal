@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import type { AppSettings, DifficultyLevel, KoreanPoliteness, TtsEngine } from '../types';
 import { RECOMMENDED_MODELS, RECOMMENDED_TTS_MODELS } from '../types';
 
-export const APP_VERSION = 'v2.1';
+export const APP_VERSION = 'v3.0';
 
 interface SettingsViewProps {
   settings: AppSettings;

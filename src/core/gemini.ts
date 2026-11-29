@@ -6,9 +6,19 @@ import type {
   DifficultyLevel,
   KoreanPoliteness,
   LanguageCode,
+  TranscriptLine,
   WordLookupResult,
 } from '../types';
 import { getLanguageConfig } from './languages';
+import {
+  VIDEO_TRANSCRIPT_SCHEMA,
+  buildManualTranscriptPrompt,
+  buildYouTubeTranscriptPrompt,
+  extractYouTubeVideoId,
+  normalizeYouTubeUrl,
+  parseSrtOrTextTranscript,
+  parseVideoTranscriptPayload,
+} from './youtube';
 import {
   ROLEPLAY_RESPONSE_SCHEMA,
   WORD_LOOKUP_SCHEMA,
@@ -283,4 +293,89 @@ export async function synthesizeSpeechWithGemini(params: {
   ttsAudioCache.set(cacheKey, dataUrl);
 
   return dataUrl;
+}
+
+export async function transcribeYouTubeWithGemini(params: {
+  apiKey: string;
+  model: string;
+  url: string;
+  language: LanguageCode;
+  startRange?: string;
+  endRange?: string;
+}): Promise<{ title: string; videoId: string; url: string; lines: TranscriptLine[] }> {
+  const videoId = extractYouTubeVideoId(params.url);
+  if (!videoId) {
+    throw new Error('請輸入有效的 YouTube 影片網址（支援 youtube.com / youtu.be / shorts）');
+  }
+  const canonicalUrl = normalizeYouTubeUrl(videoId);
+
+  if (!params.apiKey.trim()) {
+    throw new Error('未設定 Gemini API Key');
+  }
+
+  const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
+  const prompt = buildYouTubeTranscriptPrompt(params.language, params.startRange, params.endRange);
+
+  const interaction = await ai.interactions.create({
+    model: params.model,
+    input: [
+      { type: 'text', text: prompt },
+      { type: 'video', uri: canonicalUrl },
+    ],
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: VIDEO_TRANSCRIPT_SCHEMA,
+    },
+  });
+
+  const text = interaction.output_text;
+  if (!text) {
+    throw new Error('Gemini 未回傳字幕內容，請確認該 YouTube 影片為公開且可存取。');
+  }
+
+  const parsed = parseVideoTranscriptPayload(text);
+  return {
+    title: parsed.title,
+    videoId,
+    url: canonicalUrl,
+    lines: parsed.lines,
+  };
+}
+
+export async function translateTranscriptWithGemini(params: {
+  apiKey: string;
+  model: string;
+  rawTranscript: string;
+  language: LanguageCode;
+}): Promise<{ title: string; lines: TranscriptLine[] }> {
+  const segments = parseSrtOrTextTranscript(params.rawTranscript);
+  if (segments.length === 0) {
+    throw new Error('請貼上至少一句字幕或 SRT 內容');
+  }
+  if (!params.apiKey.trim()) {
+    throw new Error('未設定 Gemini API Key');
+  }
+
+  const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
+  const prompt = buildManualTranscriptPrompt(params.language, segments);
+
+  const interaction = await ai.interactions.create({
+    model: params.model,
+    input: prompt,
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: VIDEO_TRANSCRIPT_SCHEMA,
+    },
+  });
+
+  const text = interaction.output_text;
+  if (!text) {
+    throw new Error('字幕翻譯未收到回應，請稍後重試。');
+  }
+
+  return parseVideoTranscriptPayload(text);
 }

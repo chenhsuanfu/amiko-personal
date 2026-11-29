@@ -8,9 +8,15 @@ import {
   createDemoReply,
   formatConversationPrompt,
 } from '../src/core/prompts.ts';
-import { requestRoleplayTurn } from '../src/core/gemini.ts';
+import { requestRoleplayTurn, transcribeYouTubeWithGemini } from '../src/core/gemini.ts';
 import { parseBackupBundle } from '../src/core/backup.ts';
 import { formatNextReviewLabel, rateVocabItem } from '../src/core/srs.ts';
+import {
+  buildYouTubeTranscriptPrompt,
+  createDemoVideoLesson,
+  extractYouTubeVideoId,
+  normalizeYouTubeUrl,
+} from '../src/core/youtube.ts';
 import type {
   DifficultyLevel,
   KoreanPoliteness,
@@ -33,6 +39,9 @@ interface CliOptions {
   politeness: KoreanPoliteness;
   model: string;
   rating: SrsRating;
+  url?: string;
+  startRange?: string;
+  endRange?: string;
   inputPath?: string;
   outDir?: string;
 }
@@ -74,6 +83,12 @@ function parseArgs(argv: string[]): CliOptions {
       opts.model = argv[++i];
     } else if (arg === '--rating' && argv[i + 1]) {
       opts.rating = argv[++i] as SrsRating;
+    } else if (arg === '--url' && argv[i + 1]) {
+      opts.url = argv[++i];
+    } else if (arg === '--start' && argv[i + 1]) {
+      opts.startRange = argv[++i];
+    } else if (arg === '--end' && argv[i + 1]) {
+      opts.endRange = argv[++i];
     } else if (arg === '--input' && argv[i + 1]) {
       opts.inputPath = argv[++i];
     } else if (arg === '--out-dir' && argv[i + 1]) {
@@ -263,6 +278,77 @@ async function main(): Promise<void> {
       result,
       `[${character.name}] ${reply.action}\n${reply.dialogue}\n翻譯：${reply.translation}`
     );
+    process.exit(0);
+  }
+
+  if (opts.command === 'parse-youtube') {
+    const lang: LanguageCode = opts.lang ?? 'en';
+    const videoId = opts.url ? extractYouTubeVideoId(opts.url) : null;
+    if (!videoId) {
+      emit(
+        opts,
+        { status: 'error', code: 2, message: 'Missing or invalid --url <YouTube URL>' },
+        '錯誤：請提供有效的 --url <YouTube 連結>'
+      );
+      process.exit(2);
+    }
+
+    const canonicalUrl = normalizeYouTubeUrl(videoId);
+    const promptPreview = buildYouTubeTranscriptPrompt(lang, opts.startRange, opts.endRange);
+
+    if (opts.dryRun) {
+      const demo = createDemoVideoLesson(videoId, lang, 'youtube');
+      const result: Record<string, unknown> = {
+        status: 'ok',
+        mode: 'dry-run',
+        headless: opts.headless,
+        videoId,
+        url: canonicalUrl,
+        language: lang,
+        startRange: opts.startRange ?? null,
+        endRange: opts.endRange ?? null,
+        promptPreview,
+        sampleLesson: demo,
+      };
+      if (opts.outDir) {
+        result.outputFile = writeNonDestructiveOutput(opts.outDir, 'amiko-youtube-dry-run', result);
+      }
+      emit(
+        opts,
+        result,
+        `[DRY-RUN YouTube] videoId=${videoId} (${lang}), lines=${demo.lines.length}` +
+          (result.outputFile ? `\n輸出檔案：${String(result.outputFile)}` : '')
+      );
+      process.exit(0);
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY ?? '';
+    if (!apiKey.trim()) {
+      emit(
+        opts,
+        {
+          status: 'error',
+          code: 2,
+          message: 'GEMINI_API_KEY environment variable is not set. Use --dry-run for offline test.',
+        },
+        '錯誤：未設定 GEMINI_API_KEY（若要離線測試請加上 --dry-run）。'
+      );
+      process.exit(2);
+    }
+
+    const parsed = await transcribeYouTubeWithGemini({
+      apiKey,
+      model: opts.model,
+      url: canonicalUrl,
+      language: lang,
+      startRange: opts.startRange,
+      endRange: opts.endRange,
+    });
+    const result: Record<string, unknown> = { status: 'ok', mode: 'live', ...parsed };
+    if (opts.outDir) {
+      result.outputFile = writeNonDestructiveOutput(opts.outDir, 'amiko-youtube', result);
+    }
+    emit(opts, result, `[YouTube] ${parsed.title} (${parsed.lines.length} 句)`);
     process.exit(0);
   }
 

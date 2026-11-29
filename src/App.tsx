@@ -1,4 +1,4 @@
-import { BookOpen, MessageCircle, Settings } from 'lucide-react';
+import { BookOpen, MessageCircle, Settings, Youtube } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   AppSettings,
@@ -7,6 +7,7 @@ import type {
   ChatMessage,
   ConversationThread,
   SrsRating,
+  VideoLesson,
   VocabItem,
 } from './types';
 import { BUILTIN_CHARACTERS } from './core/characters';
@@ -21,10 +22,12 @@ import { rateVocabItem } from './core/srs';
 import {
   deleteConversation,
   deleteCustomCharacter,
+  deleteVideoLesson,
   deleteVocabItem,
   loadAllAvatarOverrides,
   loadAllConversations,
   loadAllMemories,
+  loadAllVideoLessons,
   loadAllVocabulary,
   loadCustomCharacters,
   loadSettings,
@@ -37,6 +40,8 @@ import {
   saveCustomCharactersBatch,
   saveMemoriesBatch,
   saveSettings,
+  saveVideoLesson,
+  saveVideoLessonsBatch,
   saveVocabBatch,
   saveVocabItem,
 } from './core/storage';
@@ -44,9 +49,11 @@ import { CharacterList } from './components/CharacterList';
 import { ChatView } from './components/ChatView';
 import { CustomCharacterModal } from './components/CustomCharacterModal';
 import { SettingsView } from './components/SettingsView';
+import { VideoLessonView } from './components/VideoLessonView';
+import { VideoLibraryView } from './components/VideoLibraryView';
 import { VocabView } from './components/VocabView';
 
-type Tab = 'characters' | 'vocab' | 'settings';
+type Tab = 'characters' | 'videos' | 'vocab' | 'settings';
 
 function createInitialMessages(char: CharacterProfile): ChatMessage[] {
   return [
@@ -74,7 +81,9 @@ export function App() {
   const [vocabulary, setVocabulary] = useState<VocabItem[]>([]);
   const [memories, setMemories] = useState<Map<string, CharacterMemory>>(new Map());
   const [avatarOverrides, setAvatarOverrides] = useState<Record<string, string>>({});
+  const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
   const [activeCharacterId, setActiveCharacterId] = useState<string | null>(null);
+  const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -93,8 +102,9 @@ export function App() {
       loadAllVocabulary(),
       loadAllMemories(),
       loadAllAvatarOverrides(),
+      loadAllVideoLessons(),
     ])
-      .then(([chars, threads, vocab, mems, avatars]) => {
+      .then(([chars, threads, vocab, mems, avatars, videos]) => {
         if (!mounted) return;
         setCustomCharacters(chars);
         const threadMap = new Map<string, ConversationThread>();
@@ -109,6 +119,8 @@ export function App() {
         const avatarRecord: Record<string, string> = {};
         for (const a of avatars) avatarRecord[a.characterId] = a.dataUrl;
         setAvatarOverrides(avatarRecord);
+
+        setVideoLessons(videos);
       })
       .catch(() => undefined);
     return () => {
@@ -124,6 +136,11 @@ export function App() {
   const activeCharacter = useMemo(
     () => allCharacters.find((c) => c.id === activeCharacterId) ?? null,
     [allCharacters, activeCharacterId]
+  );
+
+  const activeVideoLesson = useMemo(
+    () => videoLessons.find((v) => v.id === activeVideoId) ?? null,
+    [videoLessons, activeVideoId]
   );
 
   const handleUpdateSettings = (patch: Partial<AppSettings>) => {
@@ -239,6 +256,18 @@ export function App() {
     showToast('已刪除自訂角色');
   };
 
+  const handleCreateVideoLesson = (lesson: VideoLesson) => {
+    setVideoLessons((prev) => [lesson, ...prev]);
+    saveVideoLesson(lesson).catch(() => undefined);
+  };
+
+  const handleDeleteVideoLesson = (id: string) => {
+    if (!window.confirm('確定要刪除此影片課程？')) return;
+    setVideoLessons((prev) => prev.filter((v) => v.id !== id));
+    deleteVideoLesson(id).catch(() => undefined);
+    showToast('已刪除影片課程');
+  };
+
   const handleExportBackup = () => {
     const bundle = createBackupBundle({
       settings,
@@ -247,6 +276,7 @@ export function App() {
       vocabulary,
       memories: Array.from(memories.values()),
       avatarOverrides,
+      videoLessons,
     });
     const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -255,7 +285,7 @@ export function App() {
     a.download = buildTimestampedBackupFilename();
     a.click();
     URL.revokeObjectURL(url);
-    showToast('已匯出 JSON 備份檔（v2）');
+    showToast('已匯出 JSON 備份檔（v3）');
   };
 
   const handleImportBackup = async (file: File) => {
@@ -269,6 +299,7 @@ export function App() {
           vocabulary,
           memories: Array.from(memories.values()),
           avatarOverrides,
+          videoLessons,
         },
         incoming
       );
@@ -283,6 +314,7 @@ export function App() {
       for (const m of merged.memories) nextMemMap.set(m.characterId, m);
       setMemories(nextMemMap);
       setAvatarOverrides(merged.avatarOverrides);
+      setVideoLessons(merged.videoLessons);
       handleUpdateSettings(incoming.settings);
 
       await Promise.all([
@@ -297,10 +329,11 @@ export function App() {
             updatedAt: Date.now(),
           }))
         ),
+        saveVideoLessonsBatch(merged.videoLessons),
       ]);
 
       showToast(
-        `匯入完成：+${merged.stats.addedCharacters} 角色、+${merged.stats.addedVocab} 生字、${merged.stats.updatedMemories} 記憶`
+        `匯入完成：+${merged.stats.addedCharacters} 角色、+${merged.stats.addedVocab} 生字、+${merged.stats.addedVideos} 影片`
       );
     } catch (err) {
       showToast(err instanceof Error ? `匯入失敗：${err.message}` : '匯入備份檔失敗');
@@ -345,6 +378,16 @@ export function App() {
           onBack={() => setActiveCharacterId(null)}
           onToast={showToast}
         />
+      ) : activeVideoLesson ? (
+        <VideoLessonView
+          lesson={activeVideoLesson}
+          settings={settings}
+          vocabulary={vocabulary}
+          onUpdateSettings={handleUpdateSettings}
+          onAddVocab={handleAddVocab}
+          onBack={() => setActiveVideoId(null)}
+          onToast={showToast}
+        />
       ) : (
         <>
           {tab === 'characters' && (
@@ -359,6 +402,17 @@ export function App() {
               onOpenSettings={() => setTab('settings')}
               onOpenCreateModal={() => setShowCreateModal(true)}
               onDeleteCustomCharacter={handleDeleteCustomCharacter}
+            />
+          )}
+
+          {tab === 'videos' && (
+            <VideoLibraryView
+              lessons={videoLessons}
+              settings={settings}
+              onCreateLesson={handleCreateVideoLesson}
+              onSelectLesson={(lesson) => setActiveVideoId(lesson.id)}
+              onDeleteLesson={handleDeleteVideoLesson}
+              onToast={showToast}
             />
           )}
 
@@ -390,15 +444,23 @@ export function App() {
               onClick={() => setTab('characters')}
               type="button"
             >
-              <MessageCircle size={20} />
+              <MessageCircle size={19} />
               角色對話
+            </button>
+            <button
+              className={`nav-btn ${tab === 'videos' ? 'active' : ''}`}
+              onClick={() => setTab('videos')}
+              type="button"
+            >
+              <Youtube size={19} />
+              影片學習
             </button>
             <button
               className={`nav-btn ${tab === 'vocab' ? 'active' : ''}`}
               onClick={() => setTab('vocab')}
               type="button"
             >
-              <BookOpen size={20} />
+              <BookOpen size={19} />
               生字本
             </button>
             <button
@@ -406,7 +468,7 @@ export function App() {
               onClick={() => setTab('settings')}
               type="button"
             >
-              <Settings size={20} />
+              <Settings size={19} />
               設定
             </button>
           </nav>

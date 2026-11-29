@@ -168,7 +168,7 @@ describe('Non-Destructive Backup v1 & v2 Compatibility', () => {
 
     const serialized = JSON.stringify(bundle);
     expect(serialized).not.toContain('SECRET-KEY-123');
-    expect(parseBackupBundle(serialized).version).toBe(2);
+    expect(parseBackupBundle(serialized).version).toBe(3);
     expect(buildTimestampedBackupFilename()).toMatch(/^amiko-backup-\d{8}-\d{6}\.json$/);
 
     // Ensure v1 backup JSON still parses cleanly
@@ -240,5 +240,84 @@ describe('Non-Destructive Backup v1 & v2 Compatibility', () => {
     expect(merged.stats.updatedAvatars).toBe(1);
     expect(merged.memories[0].notes).toBe('新記憶');
     expect(merged.avatarOverrides['ko-minji-cafe']).toBe('data:image/jpeg;base64,xyz');
+  });
+});
+
+import {
+  createDemoVideoLesson,
+  extractYouTubeVideoId,
+  formatSecondsToTimestamp,
+  parseSrtOrTextTranscript,
+  parseTimestampToSeconds,
+  parseVideoTranscriptPayload,
+} from '../src/core/youtube';
+
+describe('V3 YouTube & SRT Transcript Parser', () => {
+  it('extracts YouTube video IDs from watch, short, embed, and bare forms', () => {
+    expect(extractYouTubeVideoId('https://www.youtube.com/watch?v=9hE5-98ZeCg&t=12s')).toBe('9hE5-98ZeCg');
+    expect(extractYouTubeVideoId('https://youtu.be/9hE5-98ZeCg')).toBe('9hE5-98ZeCg');
+    expect(extractYouTubeVideoId('https://www.youtube.com/shorts/9hE5-98ZeCg')).toBe('9hE5-98ZeCg');
+    expect(extractYouTubeVideoId('9hE5-98ZeCg')).toBe('9hE5-98ZeCg');
+    expect(extractYouTubeVideoId('https://example.com/not-youtube')).toBeNull();
+  });
+
+  it('converts timestamps between mm:ss, hh:mm:ss, and seconds', () => {
+    expect(parseTimestampToSeconds('01:30')).toBe(90);
+    expect(parseTimestampToSeconds('01:02:03,500')).toBe(3723.5);
+    expect(formatSecondsToTimestamp(90)).toBe('01:30');
+    expect(formatSecondsToTimestamp(3665)).toBe('1:01:05');
+  });
+
+  it('parses SRT blocks and plain text transcripts cleanly', () => {
+    const srt = `1
+00:00:01,000 --> 00:00:04,500
+Hello everyone!
+
+2
+00:00:05,000 --> 00:00:08,000
+Welcome back.`;
+
+    const segs = parseSrtOrTextTranscript(srt);
+    expect(segs).toHaveLength(2);
+    expect(segs[0].startSec).toBe(1);
+    expect(segs[0].endSec).toBe(4.5);
+    expect(segs[1].text).toBe('Welcome back.');
+
+    const plain = parseSrtOrTextTranscript('안녕하세요\n반갑습니다');
+    expect(plain).toHaveLength(2);
+    expect(plain[1].startSec).toBe(4);
+  });
+
+  it('parses structured video transcript JSON and creates demo lessons', () => {
+    const raw =
+      '```json\n{"title":"Cafe Vlog","lines":[{"startSec":10,"endSec":14,"text":"Second line","translation":"第二句"},{"startSec":2,"endSec":6,"text":"First line","translation":"第一句"}]}\n```';
+    const parsed = parseVideoTranscriptPayload(raw);
+    expect(parsed.title).toBe('Cafe Vlog');
+    expect(parsed.lines[0].text).toBe('First line');
+    expect(parsed.lines[1].text).toBe('Second line');
+
+    const demoKo = createDemoVideoLesson('9hE5-98ZeCg', 'ko');
+    expect(demoKo.lines.length).toBeGreaterThanOrEqual(3);
+    expect(demoKo.lines[0].romanization).toBeTruthy();
+  });
+
+  it('supports v3 backups with videoLessons while staying compatible with v1/v2', () => {
+    const demo = createDemoVideoLesson('9hE5-98ZeCg', 'en');
+    const bundle = createBackupBundle({
+      settings: DEFAULT_SETTINGS,
+      customCharacters: [],
+      conversations: [],
+      vocabulary: [],
+      videoLessons: [demo],
+    });
+    expect(bundle.version).toBe(3);
+
+    const parsed = parseBackupBundle(JSON.stringify(bundle));
+    const merged = mergeBackupData(
+      { customCharacters: [], conversations: [], vocabulary: [], videoLessons: [] },
+      parsed
+    );
+    expect(merged.stats.addedVideos).toBe(1);
+    expect(merged.videoLessons).toHaveLength(1);
   });
 });

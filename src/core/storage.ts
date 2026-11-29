@@ -4,12 +4,13 @@ import type {
   CharacterMemory,
   CharacterProfile,
   ConversationThread,
+  VideoLesson,
   VocabItem,
 } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
 
 const DB_NAME = 'amiko_personal_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const SETTINGS_KEY = 'amiko_settings_v1';
 
 const STORES = {
@@ -18,6 +19,7 @@ const STORES = {
   customCharacters: 'custom_characters',
   memories: 'character_memories',
   avatars: 'character_avatars',
+  videoLessons: 'video_lessons',
 } as const;
 
 type StoreName = (typeof STORES)[keyof typeof STORES];
@@ -45,6 +47,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.avatars)) {
         db.createObjectStore(STORES.avatars, { keyPath: 'characterId' });
+      }
+      if (!db.objectStoreNames.contains(STORES.videoLessons)) {
+        db.createObjectStore(STORES.videoLessons, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -197,4 +202,21 @@ export async function saveAvatarOverridesBatch(overrides: CharacterAvatarOverrid
 
 export async function deleteAvatarOverride(characterId: string): Promise<void> {
   await deleteFromStore(STORES.avatars, characterId);
+}
+
+export async function loadAllVideoLessons(): Promise<VideoLesson[]> {
+  const lessons = await getAllFromStore<VideoLesson>(STORES.videoLessons);
+  return lessons.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function saveVideoLesson(lesson: VideoLesson): Promise<void> {
+  await putInStore(STORES.videoLessons, lesson);
+}
+
+export async function saveVideoLessonsBatch(lessons: VideoLesson[]): Promise<void> {
+  await putManyInStore(STORES.videoLessons, lessons);
+}
+
+export async function deleteVideoLesson(id: string): Promise<void> {
+  await deleteFromStore(STORES.videoLessons, id);
 }
