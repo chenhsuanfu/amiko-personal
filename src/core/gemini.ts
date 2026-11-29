@@ -348,9 +348,13 @@ export async function transcribeYouTubeWithGemini(params: {
     throw new Error('未設定 Gemini API Key');
   }
 
-  // YouTube video input requires v1beta; prefer gemini-4-hydrogen for tighter MM:SS audio alignment
+  // YouTube video input requires v1beta; prefer gemini-4-hydrogen for tighter MM:SS audio alignment,
+  // with automatic fallback to user's selected model / gemini-3.5-flash-lite on 503/429 spikes
   const aiBeta = new GoogleGenAI({ apiKey: params.apiKey.trim(), apiVersion: 'v1beta' });
-  const videoModel = params.model.startsWith('gemini-4-') ? params.model : 'gemini-4-hydrogen';
+  const preferredModel = params.model.startsWith('gemini-4-') ? params.model : 'gemini-4-hydrogen';
+  const candidateModels = Array.from(
+    new Set([preferredModel, params.model, 'gemini-3.5-flash-lite'])
+  );
   const prompt = buildYouTubeTranscriptPrompt(
     params.language,
     params.startRange,
@@ -358,22 +362,42 @@ export async function transcribeYouTubeWithGemini(params: {
     params.nativeLanguage ?? 'zh-TW'
   );
 
-  const interaction = await aiBeta.interactions.create({
-    model: videoModel,
-    input: [
-      { type: 'text', text: prompt },
-      { type: 'video', uri: canonicalUrl },
-    ],
-    store: false,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: VIDEO_TRANSCRIPT_SCHEMA,
-    },
-  });
+  let text: string | null | undefined = null;
+  let lastError: unknown = null;
 
-  const text = interaction.output_text;
+  for (const candidate of candidateModels) {
+    try {
+      const interaction = await aiBeta.interactions.create({
+        model: candidate,
+        input: [
+          { type: 'text', text: prompt },
+          { type: 'video', uri: canonicalUrl },
+        ],
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: VIDEO_TRANSCRIPT_SCHEMA,
+        },
+      });
+      if (interaction.output_text) {
+        text = interaction.output_text;
+        break;
+      }
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.includes('503') && !msg.includes('429') && !msg.toLowerCase().includes('high demand')) {
+        throw err;
+      }
+    }
+  }
+
   if (!text) {
+    const rawMsg = lastError instanceof Error ? lastError.message : '';
+    if (rawMsg.includes('503') || rawMsg.toLowerCase().includes('high demand')) {
+      throw new Error('Gemini 伺服器目前暫時尖峰忙碌（503），請過 10 秒再按一次即可。');
+    }
     throw new Error('Gemini 未回傳字幕內容，請確認該 YouTube 影片為公開且可存取。');
   }
 
