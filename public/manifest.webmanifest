@@ -1,0 +1,19 @@
+{
+  "name": "Amiko — AI 語言角色扮演",
+  "short_name": "Amiko",
+  "description": "個人專用英文與韓文 AI 角色扮演與即時糾錯語言學習 PWA",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

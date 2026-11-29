@@ -1,0 +1,273 @@
+#!/usr/bin/env node
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { BUILTIN_CHARACTERS } from '../src/core/characters.ts';
+import {
+  ROLEPLAY_RESPONSE_SCHEMA,
+  buildRoleplaySystemInstruction,
+  createDemoReply,
+  formatConversationPrompt,
+} from '../src/core/prompts.ts';
+import { requestRoleplayTurn } from '../src/core/gemini.ts';
+import { parseBackupBundle } from '../src/core/backup.ts';
+import type { DifficultyLevel, KoreanPoliteness, LanguageCode } from '../src/types.ts';
+import { DEFAULT_SETTINGS } from '../src/types.ts';
+
+interface CliOptions {
+  command: string;
+  headless: boolean;
+  dryRun: boolean;
+  json: boolean;
+  lang?: LanguageCode;
+  characterId?: string;
+  message?: string;
+  difficulty: DifficultyLevel;
+  politeness: KoreanPoliteness;
+  model: string;
+  inputPath?: string;
+  outDir?: string;
+}
+
+function parseArgs(argv: string[]): CliOptions {
+  const opts: CliOptions = {
+    command: 'help',
+    headless: false,
+    dryRun: false,
+    json: false,
+    difficulty: DEFAULT_SETTINGS.difficulty,
+    politeness: DEFAULT_SETTINGS.koreanPoliteness,
+    model: DEFAULT_SETTINGS.model,
+  };
+
+  const positional: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--headless' || arg === '--non-interactive') {
+      opts.headless = true;
+    } else if (arg === '--dry-run') {
+      opts.dryRun = true;
+    } else if (arg === '--json') {
+      opts.json = true;
+    } else if (arg === '--lang' && argv[i + 1]) {
+      opts.lang = argv[++i] as LanguageCode;
+    } else if (arg === '--character' && argv[i + 1]) {
+      opts.characterId = argv[++i];
+    } else if (arg === '--message' && argv[i + 1]) {
+      opts.message = argv[++i];
+    } else if (arg === '--difficulty' && argv[i + 1]) {
+      opts.difficulty = argv[++i] as DifficultyLevel;
+    } else if (arg === '--politeness' && argv[i + 1]) {
+      opts.politeness = argv[++i] as KoreanPoliteness;
+    } else if (arg === '--model' && argv[i + 1]) {
+      opts.model = argv[++i];
+    } else if (arg === '--input' && argv[i + 1]) {
+      opts.inputPath = argv[++i];
+    } else if (arg === '--out-dir' && argv[i + 1]) {
+      opts.outDir = argv[++i];
+    } else if (!arg.startsWith('-')) {
+      positional.push(arg);
+    }
+  }
+
+  if (positional[0]) {
+    opts.command = positional[0];
+  }
+  return opts;
+}
+
+function emit(opts: CliOptions, payload: Record<string, unknown>, humanText: string): void {
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+  } else {
+    process.stdout.write(`${humanText}\n`);
+  }
+}
+
+function writeNonDestructiveOutput(outDir: string, prefix: string, data: unknown): string {
+  const resolvedDir = resolve(outDir);
+  mkdirSync(resolvedDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const outPath = join(resolvedDir, `${prefix}-${stamp}.json`);
+  writeFileSync(outPath, `${JSON.stringify(data, null, 2)}\n`, 'utf-8');
+  return outPath;
+}
+
+async function main(): Promise<void> {
+  const opts = parseArgs(process.argv.slice(2));
+
+  if (opts.command === 'help') {
+    const usage = [
+      'Amiko CLI (Human & Agent Dual-Track)',
+      '',
+      'Commands:',
+      '  list-characters [--lang en|ko] [--json] [--headless]',
+      '  simulate-turn --character <id> --message <text> [--difficulty beginner|intermediate|advanced] [--politeness polite|casual|formal] [--dry-run] [--json] [--headless] [--out-dir ./output]',
+      '  validate-backup --input <backup.json> [--dry-run] [--json] [--headless]',
+      '',
+      'Exit Codes: 0 = success, 1 = runtime/validation error, 2 = usage/config error',
+    ].join('\n');
+    emit(
+      opts,
+      {
+        status: 'ok',
+        commands: ['list-characters', 'simulate-turn', 'validate-backup'],
+        flags: ['--headless', '--non-interactive', '--dry-run', '--json', '--out-dir'],
+      },
+      usage
+    );
+    process.exit(0);
+  }
+
+  if (opts.command === 'list-characters') {
+    const chars = BUILTIN_CHARACTERS.filter((c) => (opts.lang ? c.language === opts.lang : true));
+    const human = chars
+      .map((c) => `- [${c.language}] ${c.id}: ${c.name} (${c.roleTitle} / ${c.scenario})`)
+      .join('\n');
+    emit(opts, { status: 'ok', count: chars.length, characters: chars }, human);
+    process.exit(0);
+  }
+
+  if (opts.command === 'simulate-turn') {
+    const character =
+      BUILTIN_CHARACTERS.find((c) => c.id === opts.characterId) ?? BUILTIN_CHARACTERS[0];
+    const message = opts.message?.trim();
+
+    if (!message) {
+      emit(
+        opts,
+        { status: 'error', code: 2, message: 'Missing required --message argument' },
+        '錯誤：請提供 --message "<訊息內容>"'
+      );
+      process.exit(2);
+    }
+
+    const systemInstruction = buildRoleplaySystemInstruction(
+      character,
+      opts.difficulty,
+      opts.politeness
+    );
+    const prompt = formatConversationPrompt([], message);
+
+    if (opts.dryRun) {
+      const demo = createDemoReply(character, message);
+      const result: Record<string, unknown> = {
+        status: 'ok',
+        mode: 'dry-run',
+        headless: opts.headless,
+        characterId: character.id,
+        language: character.language,
+        model: opts.model,
+        systemInstructionPreview: systemInstruction,
+        promptPreview: prompt,
+        schemaRequiredFields: ROLEPLAY_RESPONSE_SCHEMA.required,
+        sampleReply: demo,
+      };
+
+      if (opts.outDir) {
+        result.outputFile = writeNonDestructiveOutput(opts.outDir, 'amiko-dry-run', result);
+      }
+
+      emit(
+        opts,
+        result,
+        `[DRY-RUN] 角色：${character.name} (${character.language})\n` +
+          `動作：${demo.action}\n` +
+          `台詞：${demo.dialogue}\n` +
+          `翻譯：${demo.translation}` +
+          (result.outputFile ? `\n輸出檔案：${String(result.outputFile)}` : '')
+      );
+      process.exit(0);
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY ?? '';
+    if (!apiKey.trim()) {
+      emit(
+        opts,
+        {
+          status: 'error',
+          code: 2,
+          message: 'GEMINI_API_KEY environment variable is not set. Use --dry-run for offline test.',
+        },
+        '錯誤：未設定 GEMINI_API_KEY 環境變數（若要離線測試請加上 --dry-run）。'
+      );
+      process.exit(2);
+    }
+
+    const reply = await requestRoleplayTurn({
+      apiKey,
+      model: opts.model,
+      character,
+      history: [],
+      userMessage: message,
+      difficulty: opts.difficulty,
+      koreanPoliteness: opts.politeness,
+    });
+
+    const result: Record<string, unknown> = {
+      status: 'ok',
+      mode: 'live',
+      characterId: character.id,
+      model: opts.model,
+      reply,
+    };
+
+    if (opts.outDir) {
+      result.outputFile = writeNonDestructiveOutput(opts.outDir, 'amiko-turn', result);
+    }
+
+    emit(
+      opts,
+      result,
+      `[${character.name}] ${reply.action}\n${reply.dialogue}\n翻譯：${reply.translation}`
+    );
+    process.exit(0);
+  }
+
+  if (opts.command === 'validate-backup') {
+    if (!opts.inputPath) {
+      emit(
+        opts,
+        { status: 'error', code: 2, message: 'Missing required --input <path> argument' },
+        '錯誤：請提供 --input <備份檔路徑>'
+      );
+      process.exit(2);
+    }
+
+    const raw = readFileSync(resolve(opts.inputPath), 'utf-8');
+    const bundle = parseBackupBundle(raw);
+    const summary = {
+      status: 'ok',
+      dryRun: opts.dryRun,
+      version: bundle.version,
+      exportedAt: bundle.exportedAt,
+      counts: {
+        customCharacters: bundle.customCharacters.length,
+        conversations: bundle.conversations.length,
+        vocabulary: bundle.vocabulary.length,
+      },
+    };
+    emit(
+      opts,
+      summary,
+      `備份檔驗證通過 (v${bundle.version})：${bundle.customCharacters.length} 自訂角色、${bundle.conversations.length} 對話串、${bundle.vocabulary.length} 生字`
+    );
+    process.exit(0);
+  }
+
+  emit(
+    opts,
+    { status: 'error', code: 2, message: `Unknown command: ${opts.command}` },
+    `錯誤：未知指令 "${opts.command}"，請執行 help 查看用法。`
+  );
+  process.exit(2);
+}
+
+main().catch((err) => {
+  const message = err instanceof Error ? err.message : String(err);
+  if (process.argv.includes('--json')) {
+    process.stdout.write(`${JSON.stringify({ status: 'error', code: 1, message }, null, 2)}\n`);
+  } else {
+    process.stderr.write(`執行失敗：${message}\n`);
+  }
+  process.exit(1);
+});
