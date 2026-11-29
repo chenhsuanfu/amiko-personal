@@ -9,7 +9,7 @@ import type {
 } from '../types';
 import { NATIVE_LANGUAGES, RECOMMENDED_MODELS, RECOMMENDED_TTS_MODELS } from '../types';
 
-export const APP_VERSION = 'v4.0';
+export const APP_VERSION = 'v4.1';
 
 interface SettingsViewProps {
   settings: AppSettings;

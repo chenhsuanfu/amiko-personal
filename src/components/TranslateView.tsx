@@ -62,9 +62,81 @@ export function TranslateView({
   const [manualSource, setManualSource] = useState('');
   const [manualPreferred, setManualPreferred] = useState('');
   const [manualNote, setManualNote] = useState('');
+  const [pasteJsonDraft, setPasteJsonDraft] = useState('');
 
   const uploadTextRef = useRef<HTMLInputElement | null>(null);
   const importCorrRef = useRef<HTMLInputElement | null>(null);
+
+  const extractionPromptTemplate = `你是一位專業翻譯記憶庫整理專家。請閱讀我接下來提供的「過去翻譯紀錄（包含原文與我最終滿意的譯文）」，幫我萃取出值得長期記住的專有名詞對照、慣用語與翻譯風格修正規則，並**只輸出純 JSON**（不要加任何多餘說明），格式必須完全符合以下 Amiko 規格：
+
+\`\`\`json
+{
+  "type": "amiko-translation-corrections",
+  "version": 1,
+  "corrections": [
+    {
+      "sourceText": "原文詞彙或關鍵句（500字內）",
+      "aiTranslation": "常見但不夠理想的直譯（可留空字串）",
+      "userCorrection": "我偏好的最終譯法",
+      "targetLanguage": "${targetLang}",
+      "note": "簡短備註使用情境或語氣偏好（選填）"
+    }
+  ]
+}
+\`\`\`
+
+規則：
+1. targetLanguage 請依目標語言填寫 "zh-TW"、"en"、"ko" 或 "ja"。
+2. 只萃取具代表性且可重複套用的術語或句型（建議 5～30 條），避免把整篇無關內文塞進來。
+3. 請先閱讀以下我的過去翻譯紀錄並產出 JSON：
+（請在此貼上你的過去翻譯紀錄）`;
+
+  const handleCopyExtractionPrompt = () => {
+    navigator.clipboard
+      ?.writeText(extractionPromptTemplate)
+      .then(() => onToast('已複製專用提示詞！請貼給 Gemini 並附上你的過去翻譯紀錄'))
+      .catch(() => onToast('複製失敗，請手動選取複製'));
+  };
+
+  const handleImportPastedJson = () => {
+    const raw = pasteJsonDraft.trim();
+    if (!raw) return;
+    try {
+      const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      const cleaned = fenced?.[1] ? fenced[1].trim() : raw;
+      const parsed = JSON.parse(cleaned) as {
+        corrections?: Array<{
+          sourceText?: string;
+          aiTranslation?: string;
+          userCorrection?: string;
+          targetLanguage?: NativeLanguageCode;
+          note?: string;
+        }>;
+      };
+      if (!Array.isArray(parsed.corrections) || parsed.corrections.length === 0) {
+        throw new Error('找不到有效的 corrections 陣列');
+      }
+      const normalized = parsed.corrections
+        .filter((c) => c.sourceText?.trim() && c.userCorrection?.trim())
+        .map((c) =>
+          normalizeCorrectionEntry({
+            sourceText: c.sourceText!,
+            aiTranslation: c.aiTranslation ?? '',
+            userCorrection: c.userCorrection!,
+            targetLanguage: c.targetLanguage ?? targetLang,
+            note: c.note,
+          })
+        );
+      if (normalized.length === 0) {
+        throw new Error('沒有可匯入的有效條目');
+      }
+      onImportCorrections(normalized);
+      setPasteJsonDraft('');
+      onToast(`成功匯入 ${normalized.length} 條個人修正記憶！`);
+    } catch (err) {
+      onToast(err instanceof Error ? `JSON 解析失敗：${err.message}` : 'JSON 格式不正確');
+    }
+  };
 
   const handleFileUpload = async (file: File) => {
     try {
@@ -417,6 +489,46 @@ export function TranslateView({
           </>
         ) : (
           <>
+            <section className="card" style={{ borderColor: 'rgba(129, 140, 248, 0.4)' }}>
+              <h3>
+                <Sparkles size={16} color="#a5b4fc" />
+                用 Gemini 從過去翻譯紀錄萃取記憶
+              </h3>
+              <p className="hint" style={{ marginTop: 0, marginBottom: 10 }}>
+                ① 點下方複製專用提示詞 → ② 貼給 Gemini 並附上你過去的翻譯紀錄 → ③ 把 Gemini 產出的 JSON 直接貼回下方匯入！
+              </p>
+              <button
+                className="btn btn-primary"
+                style={{ width: '100%', marginBottom: 12 }}
+                onClick={handleCopyExtractionPrompt}
+                type="button"
+              >
+                <Copy size={15} />
+                一鍵複製「整理修正記憶庫」專用提示詞
+              </button>
+
+              <div className="field">
+                <label>直接貼上 Gemini 產出的 JSON 匯入（免存檔）</label>
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  placeholder='貼上 Gemini 回傳的 { "type": "amiko-translation-corrections", ... }'
+                  value={pasteJsonDraft}
+                  onChange={(e) => setPasteJsonDraft(e.target.value)}
+                />
+              </div>
+              <button
+                className="btn btn-secondary"
+                style={{ width: '100%' }}
+                disabled={!pasteJsonDraft.trim()}
+                onClick={handleImportPastedJson}
+                type="button"
+              >
+                <Upload size={15} />
+                解析並匯入上方 JSON
+              </button>
+            </section>
+
             <section className="card">
               <h3>
                 <Plus size={16} color="#34d399" />

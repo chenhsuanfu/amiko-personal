@@ -93,6 +93,7 @@ export function VideoLessonView({
   const lineRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const [playerReady, setPlayerReady] = useState(false);
+  const [currentSec, setCurrentSec] = useState(0);
   const [activeLineId, setActiveLineId] = useState<string | null>(lesson.lines[0]?.id ?? null);
   const [loopLineId, setLoopLineId] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -119,6 +120,8 @@ export function VideoLessonView({
           playsinline: 1,
           rel: 0,
           modestbranding: 1,
+          enablejsapi: 1,
+          origin: window.location.origin,
         },
         events: {
           onReady: () => {
@@ -143,13 +146,14 @@ export function VideoLessonView({
     if (!playerReady) return;
     const timer = window.setInterval(() => {
       const player = playerRef.current;
-      if (!player) return;
+      if (!player || typeof player.getCurrentTime !== 'function') return;
       let t = 0;
       try {
         t = player.getCurrentTime() || 0;
       } catch {
         return;
       }
+      setCurrentSec(t);
 
       if (loopLineId) {
         const loopLine = lesson.lines.find((l) => l.id === loopLineId);
@@ -159,11 +163,21 @@ export function VideoLessonView({
         }
       }
 
-      const current = lesson.lines.find((l) => t >= l.startSec && t < l.endSec);
-      if (current && current.id !== activeLineId) {
-        setActiveLineId(current.id);
-        const el = lineRefs.current.get(current.id);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      // Exact range match first; fallback to latest line whose startSec <= t so gaps never stall sync
+      let matched = lesson.lines.find((l) => t >= l.startSec && t < l.endSec);
+      if (!matched) {
+        for (let i = lesson.lines.length - 1; i >= 0; i -= 1) {
+          if (t >= lesson.lines[i].startSec) {
+            matched = lesson.lines[i];
+            break;
+          }
+        }
+      }
+
+      if (matched && matched.id !== activeLineId) {
+        setActiveLineId(matched.id);
+        const el = lineRefs.current.get(matched.id);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }, 250);
 
@@ -254,7 +268,7 @@ export function VideoLessonView({
               {lesson.title}
             </div>
             <div className="hint" style={{ margin: 0 }}>
-              {lang.flag} {lesson.lines.length} 句・點句子跳轉，點單字查義
+              {lang.flag} {lesson.lines.length} 句・目前 {formatSecondsToTimestamp(currentSec)}
             </div>
           </div>
         </div>
