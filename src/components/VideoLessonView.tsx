@@ -186,9 +186,30 @@ export function VideoLessonView({
 
   const handleJumpToLine = (line: TranscriptLine) => {
     setActiveLineId(line.id);
-    if (playerRef.current && playerReady) {
-      playerRef.current.seekTo(line.startSec, true);
-      playerRef.current.playVideo();
+    setCurrentSec(line.startSec);
+
+    const player = playerRef.current;
+    if (player && typeof player.seekTo === 'function') {
+      try {
+        player.seekTo(line.startSec, true);
+        player.playVideo();
+        return;
+      } catch {
+        // Fall through to postMessage fallback
+      }
+    }
+
+    // Fallback: direct YouTube IFrame postMessage command (reliable on iOS PWA)
+    const iframe = playerContainerRef.current?.querySelector('iframe');
+    if (iframe?.contentWindow) {
+      iframe.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func: 'seekTo', args: [line.startSec, true] }),
+        '*'
+      );
+      iframe.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+        '*'
+      );
     }
   };
 
