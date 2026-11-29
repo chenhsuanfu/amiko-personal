@@ -504,17 +504,27 @@ export async function recommendYouTubeVideosWithGemini(params: {
     nativeLanguage: params.nativeLanguage,
   });
 
-  const interaction = await ai.interactions.create({
-    model: params.model,
-    input: prompt,
-    tools: [{ type: 'google_search' }],
-    store: false,
-  });
+  try {
+    const interaction = await ai.interactions.create({
+      model: params.model,
+      input: prompt,
+      tools: [{ type: 'google_search' }],
+      store: false,
+    });
 
-  const text = interaction.output_text;
-  if (!text) {
-    throw new Error('推薦影片未收到回應，請稍後重試。');
+    const text = interaction.output_text;
+    if (text) {
+      return parseVideoRecommendationsPayload(text, params.language, params.difficulty);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('429') || msg.toLowerCase().includes('quota')) {
+      throw new Error(
+        'Gemini 免費版「聯網搜尋」額度已達上限（429），請使用下方「直接開啟 YouTube 搜尋」挑片後貼上連結，或稍候再試。'
+      );
+    }
+    throw err;
   }
 
-  return parseVideoRecommendationsPayload(text, params.language, params.difficulty);
+  throw new Error('推薦影片未收到回應，請稍後重試。');
 }

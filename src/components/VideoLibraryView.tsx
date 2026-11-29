@@ -206,6 +206,28 @@ export function VideoLibraryView({
     void runYouTubeAnalysis(rec.url, rec.language, s || '00:00', e || '03:00');
   };
 
+  const buildYouTubeSearchUrl = () => {
+    const langQuery: Record<LanguageCode, Record<DifficultyLevel, string>> = {
+      en: {
+        beginner: 'slow English daily vlog listening practice',
+        intermediate: 'English daily vlog natural conversation',
+        advanced: 'English interview podcast TED talk',
+      },
+      ko: {
+        beginner: '초급 한국어 일상 브이로그 천천히',
+        intermediate: '한국어 일상 브이로그 카페 자막',
+        advanced: '한국어 인터뷰 뉴스 토론',
+      },
+      zh: {
+        beginner: '台灣中文 慢速 日常對話 Vlog',
+        intermediate: '台灣日常 Vlog 咖啡廳 美食',
+        advanced: '台灣 訪談 Podcast 深度對談',
+      },
+    };
+    const q = `${langQuery[language][difficulty]} ${topic.trim()}`.trim();
+    return `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+  };
+
   return (
     <>
       <header className="top-header">
@@ -303,8 +325,19 @@ export function VideoLibraryView({
                 type="button"
               >
                 {recommending ? <Loader2 size={16} className="spin" /> : <Compass size={16} />}
-                {recommending ? '正在透過 Google 搜尋適合影片...' : '✨ 為我推薦適合的 YouTube 影片'}
+                {recommending ? '正在透過 Google 搜尋適合影片...' : '✨ AI 聯網推薦影片'}
               </button>
+
+              <a
+                className="btn btn-secondary"
+                style={{ width: '100%', marginTop: 8, textDecoration: 'none' }}
+                href={buildYouTubeSearchUrl()}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Youtube size={16} color="#f43f5e" />
+                免額度：直接開 YouTube 搜尋此程度影片
+              </a>
 
               {recommendations.length > 0 && (
                 <div className="char-grid" style={{ marginTop: 12 }}>
