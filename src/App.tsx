@@ -2,9 +2,11 @@ import { BookOpen, MessageCircle, Settings } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   AppSettings,
+  CharacterMemory,
   CharacterProfile,
   ChatMessage,
   ConversationThread,
+  SrsRating,
   VocabItem,
 } from './types';
 import { BUILTIN_CHARACTERS } from './core/characters';
@@ -14,18 +16,26 @@ import {
   mergeBackupData,
   parseBackupBundle,
 } from './core/backup';
+import { compressAvatarFile } from './core/image';
+import { rateVocabItem } from './core/srs';
 import {
   deleteConversation,
   deleteCustomCharacter,
   deleteVocabItem,
+  loadAllAvatarOverrides,
   loadAllConversations,
+  loadAllMemories,
   loadAllVocabulary,
   loadCustomCharacters,
   loadSettings,
+  saveAvatarOverride,
+  saveAvatarOverridesBatch,
+  saveCharacterMemory,
   saveConversation,
   saveConversationsBatch,
   saveCustomCharacter,
   saveCustomCharactersBatch,
+  saveMemoriesBatch,
   saveSettings,
   saveVocabBatch,
   saveVocabItem,
@@ -51,7 +61,7 @@ function createInitialMessages(char: CharacterProfile): ChatMessage[] {
       suggestions:
         char.language === 'ko'
           ? ['안녕하세요! 반가워요.', '오늘 추천해 주실 게 있나요?', '천천히 이야기해 주세요.']
-          : ['Hey! Nice to meet you.', "What would you recommend today?", "I'm excited to chat with you!"],
+          : ['Hey! Nice to meet you.', 'What would you recommend today?', "I'm excited to chat with you!"],
     },
   ];
 }
@@ -62,6 +72,8 @@ export function App() {
   const [customCharacters, setCustomCharacters] = useState<CharacterProfile[]>([]);
   const [conversations, setConversations] = useState<Map<string, ConversationThread>>(new Map());
   const [vocabulary, setVocabulary] = useState<VocabItem[]>([]);
+  const [memories, setMemories] = useState<Map<string, CharacterMemory>>(new Map());
+  const [avatarOverrides, setAvatarOverrides] = useState<Record<string, string>>({});
   const [activeCharacterId, setActiveCharacterId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -70,21 +82,33 @@ export function App() {
     setToast(msg);
     window.setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
-    }, 2800);
+    }, 3000);
   };
 
   useEffect(() => {
     let mounted = true;
-    Promise.all([loadCustomCharacters(), loadAllConversations(), loadAllVocabulary()])
-      .then(([chars, threads, vocab]) => {
+    Promise.all([
+      loadCustomCharacters(),
+      loadAllConversations(),
+      loadAllVocabulary(),
+      loadAllMemories(),
+      loadAllAvatarOverrides(),
+    ])
+      .then(([chars, threads, vocab, mems, avatars]) => {
         if (!mounted) return;
         setCustomCharacters(chars);
-        const map = new Map<string, ConversationThread>();
-        for (const t of threads) {
-          map.set(t.characterId, t);
-        }
-        setConversations(map);
+        const threadMap = new Map<string, ConversationThread>();
+        for (const t of threads) threadMap.set(t.characterId, t);
+        setConversations(threadMap);
         setVocabulary(vocab);
+
+        const memMap = new Map<string, CharacterMemory>();
+        for (const m of mems) memMap.set(m.characterId, m);
+        setMemories(memMap);
+
+        const avatarRecord: Record<string, string> = {};
+        for (const a of avatars) avatarRecord[a.characterId] = a.dataUrl;
+        setAvatarOverrides(avatarRecord);
       })
       .catch(() => undefined);
     return () => {
@@ -142,6 +166,32 @@ export function App() {
     saveConversation(thread).catch(() => undefined);
   };
 
+  const handleUpdateMemory = (notes: string) => {
+    if (!activeCharacter) return;
+    const mem: CharacterMemory = {
+      characterId: activeCharacter.id,
+      notes,
+      updatedAt: Date.now(),
+    };
+    setMemories((prev) => {
+      const next = new Map(prev);
+      next.set(activeCharacter.id, mem);
+      return next;
+    });
+    saveCharacterMemory(mem).catch(() => undefined);
+  };
+
+  const handleUploadAvatar = async (characterId: string, file: File) => {
+    try {
+      const dataUrl = await compressAvatarFile(file);
+      setAvatarOverrides((prev) => ({ ...prev, [characterId]: dataUrl }));
+      await saveAvatarOverride({ characterId, dataUrl, updatedAt: Date.now() });
+      showToast('已更新角色頭像');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '頭像上傳失敗');
+    }
+  };
+
   const handleResetChat = () => {
     if (!activeCharacter) return;
     const fresh: ConversationThread = {
@@ -163,6 +213,12 @@ export function App() {
   const handleAddVocab = (item: VocabItem) => {
     setVocabulary((prev) => [item, ...prev]);
     saveVocabItem(item).catch(() => undefined);
+  };
+
+  const handleRateVocab = (item: VocabItem, rating: SrsRating) => {
+    const updated = rateVocabItem(item, rating);
+    setVocabulary((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
+    saveVocabItem(updated).catch(() => undefined);
   };
 
   const handleDeleteVocab = (id: string) => {
@@ -189,6 +245,8 @@ export function App() {
       customCharacters,
       conversations: Array.from(conversations.values()),
       vocabulary,
+      memories: Array.from(memories.values()),
+      avatarOverrides,
     });
     const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -197,7 +255,7 @@ export function App() {
     a.download = buildTimestampedBackupFilename();
     a.click();
     URL.revokeObjectURL(url);
-    showToast('已匯出 JSON 備份檔');
+    showToast('已匯出 JSON 備份檔（v2）');
   };
 
   const handleImportBackup = async (file: File) => {
@@ -209,25 +267,40 @@ export function App() {
           customCharacters,
           conversations: Array.from(conversations.values()),
           vocabulary,
+          memories: Array.from(memories.values()),
+          avatarOverrides,
         },
         incoming
       );
 
       setCustomCharacters(merged.customCharacters);
-      const nextMap = new Map<string, ConversationThread>();
-      for (const t of merged.conversations) nextMap.set(t.characterId, t);
-      setConversations(nextMap);
+      const nextThreadMap = new Map<string, ConversationThread>();
+      for (const t of merged.conversations) nextThreadMap.set(t.characterId, t);
+      setConversations(nextThreadMap);
       setVocabulary(merged.vocabulary);
+
+      const nextMemMap = new Map<string, CharacterMemory>();
+      for (const m of merged.memories) nextMemMap.set(m.characterId, m);
+      setMemories(nextMemMap);
+      setAvatarOverrides(merged.avatarOverrides);
       handleUpdateSettings(incoming.settings);
 
       await Promise.all([
         saveCustomCharactersBatch(merged.customCharacters),
         saveConversationsBatch(merged.conversations),
         saveVocabBatch(merged.vocabulary),
+        saveMemoriesBatch(merged.memories),
+        saveAvatarOverridesBatch(
+          Object.entries(merged.avatarOverrides).map(([characterId, dataUrl]) => ({
+            characterId,
+            dataUrl,
+            updatedAt: Date.now(),
+          }))
+        ),
       ]);
 
       showToast(
-        `匯入完成：+${merged.stats.addedCharacters} 角色、${merged.stats.updatedThreads} 對話、+${merged.stats.addedVocab} 生字`
+        `匯入完成：+${merged.stats.addedCharacters} 角色、+${merged.stats.addedVocab} 生字、${merged.stats.updatedMemories} 記憶`
       );
     } catch (err) {
       showToast(err instanceof Error ? `匯入失敗：${err.message}` : '匯入備份檔失敗');
@@ -241,11 +314,14 @@ export function App() {
       {activeCharacter ? (
         <ChatView
           character={activeCharacter}
+          avatarSrc={avatarOverrides[activeCharacter.id] || activeCharacter.avatarImage}
+          memoryNotes={memories.get(activeCharacter.id)?.notes ?? ''}
           messages={conversations.get(activeCharacter.id)?.messages ?? createInitialMessages(activeCharacter)}
           settings={settings}
           vocabulary={vocabulary}
           onUpdateMessages={handleUpdateMessages}
           onUpdateSettings={handleUpdateSettings}
+          onUpdateMemory={handleUpdateMemory}
           onAddVocab={handleAddVocab}
           onResetChat={handleResetChat}
           onBack={() => setActiveCharacterId(null)}
@@ -257,8 +333,11 @@ export function App() {
             <CharacterList
               characters={allCharacters}
               conversations={conversations}
+              memories={memories}
+              avatarOverrides={avatarOverrides}
               hasApiKey={Boolean(settings.apiKey.trim())}
               onSelectCharacter={handleSelectCharacter}
+              onUploadAvatar={handleUploadAvatar}
               onOpenSettings={() => setTab('settings')}
               onOpenCreateModal={() => setShowCreateModal(true)}
               onDeleteCustomCharacter={handleDeleteCustomCharacter}
@@ -268,8 +347,10 @@ export function App() {
           {tab === 'vocab' && (
             <VocabView
               vocabulary={vocabulary}
-              speechRate={settings.speechRate}
+              settings={settings}
+              onRateVocab={handleRateVocab}
               onDelete={handleDeleteVocab}
+              onToast={showToast}
             />
           )}
 

@@ -1,45 +1,161 @@
 import type { LanguageCode } from '../types';
 import { getLanguageConfig } from './languages';
 
+// Retain active utterance reference to prevent Safari/Chrome GC from dropping onend
+let activeUtterance: SpeechSynthesisUtterance | null = null;
+// Reusable Audio element improves iOS Safari playback reliability after async calls
+let sharedAudioElement: HTMLAudioElement | null = null;
+let pendingAudioEnd: (() => void) | null = null;
+
+function getSharedAudio(): HTMLAudioElement | null {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+  if (!sharedAudioElement) {
+    sharedAudioElement = new Audio();
+    sharedAudioElement.setAttribute('playsinline', 'true');
+  }
+  return sharedAudioElement;
+}
+
+/**
+ * Call synchronously inside a user tap handler before awaiting Gemini TTS
+ * so iOS Safari unlocks the shared HTMLAudioElement for playback.
+ */
+export function prepareMobileAudio(): void {
+  const audio = getSharedAudio();
+  if (!audio) return;
+  try {
+    audio.load();
+  } catch {
+    // Ignore on restricted browsers
+  }
+}
+
 export function isTtsSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
 export function stopSpeaking(): void {
-  if (!isTtsSupported()) return;
-  window.speechSynthesis.cancel();
+  if (sharedAudioElement) {
+    try {
+      sharedAudioElement.pause();
+      sharedAudioElement.currentTime = 0;
+    } catch {
+      // Ignore
+    }
+  }
+  if (pendingAudioEnd) {
+    const cb = pendingAudioEnd;
+    pendingAudioEnd = null;
+    cb();
+  }
+  if (isTtsSupported()) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore
+    }
+  }
+  activeUtterance = null;
 }
 
-export function speakText(
+export async function playAudioDataUrl(
+  dataUrl: string,
+  rate = 1.0,
+  onEnd?: () => void
+): Promise<boolean> {
+  const audio = getSharedAudio();
+  if (!audio) return false;
+
+  stopSpeaking();
+
+  const finish = () => {
+    if (pendingAudioEnd) {
+      pendingAudioEnd = null;
+    }
+    onEnd?.();
+  };
+
+  pendingAudioEnd = onEnd ?? null;
+  audio.src = dataUrl;
+  audio.playbackRate = Math.min(1.4, Math.max(0.65, rate));
+  audio.onended = finish;
+  audio.onerror = finish;
+
+  try {
+    await audio.play();
+    return true;
+  } catch {
+    finish();
+    return false;
+  }
+}
+
+/**
+ * Mobile-safe Web Speech API playback:
+ * - Avoids calling cancel() synchronously when idle (which drops utterances on iOS Safari)
+ * - Calls resume() in case iOS Safari suspended the speech queue
+ * - Retains activeUtterance to prevent premature GC
+ */
+export function speakWithBrowserTts(
   text: string,
   language: LanguageCode,
   rate = 0.95,
   onEnd?: () => void
 ): boolean {
   if (!isTtsSupported() || !text.trim()) return false;
-  window.speechSynthesis.cancel();
 
-  const utterance = new SpeechSynthesisUtterance(text);
+  const synth = window.speechSynthesis;
   const langConfig = getLanguageConfig(language);
-  utterance.lang = langConfig.speechLang;
-  utterance.rate = Math.min(1.4, Math.max(0.6, rate));
 
-  const voices = window.speechSynthesis.getVoices();
-  const preferredVoice =
-    voices.find((v) => v.lang.toLowerCase() === langConfig.speechLang.toLowerCase()) ??
-    voices.find((v) => v.lang.toLowerCase().startsWith(language.toLowerCase()));
-  if (preferredVoice) {
-    utterance.voice = preferredVoice;
+  const launch = () => {
+    try {
+      const utterance = new SpeechSynthesisUtterance(text.trim());
+      utterance.lang = langConfig.speechLang;
+      utterance.rate = Math.min(1.4, Math.max(0.6, rate));
+
+      const voices = synth.getVoices();
+      if (voices.length > 0) {
+        const preferredVoice =
+          voices.find((v) => v.lang.toLowerCase() === langConfig.speechLang.toLowerCase()) ??
+          voices.find((v) => v.lang.toLowerCase().startsWith(language.toLowerCase()));
+        if (preferredVoice) {
+          utterance.voice = preferredVoice;
+        }
+      }
+
+      const done = () => {
+        if (activeUtterance === utterance) {
+          activeUtterance = null;
+        }
+        onEnd?.();
+      };
+
+      utterance.onend = done;
+      utterance.onerror = done;
+      activeUtterance = utterance;
+
+      if (synth.paused) {
+        synth.resume();
+      }
+      synth.speak(utterance);
+    } catch {
+      activeUtterance = null;
+      onEnd?.();
+    }
+  };
+
+  if (synth.speaking || synth.pending) {
+    synth.cancel();
+    window.setTimeout(launch, 70);
+  } else {
+    launch();
   }
 
-  if (onEnd) {
-    utterance.onend = onEnd;
-    utterance.onerror = onEnd;
-  }
-
-  window.speechSynthesis.speak(utterance);
   return true;
 }
+
+// Backwards-compatible alias
+export const speakText = speakWithBrowserTts;
 
 interface SpeechRecognitionEventLike {
   results: {

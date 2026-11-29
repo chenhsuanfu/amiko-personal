@@ -1,5 +1,7 @@
 import type {
   AppSettings,
+  CharacterAvatarOverride,
+  CharacterMemory,
   CharacterProfile,
   ConversationThread,
   VocabItem,
@@ -7,13 +9,15 @@ import type {
 import { DEFAULT_SETTINGS } from '../types';
 
 const DB_NAME = 'amiko_personal_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const SETTINGS_KEY = 'amiko_settings_v1';
 
 const STORES = {
   conversations: 'conversations',
   vocabulary: 'vocabulary',
   customCharacters: 'custom_characters',
+  memories: 'character_memories',
+  avatars: 'character_avatars',
 } as const;
 
 type StoreName = (typeof STORES)[keyof typeof STORES];
@@ -35,6 +39,12 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.customCharacters)) {
         db.createObjectStore(STORES.customCharacters, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.memories)) {
+        db.createObjectStore(STORES.memories, { keyPath: 'characterId' });
+      }
+      if (!db.objectStoreNames.contains(STORES.avatars)) {
+        db.createObjectStore(STORES.avatars, { keyPath: 'characterId' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -159,4 +169,32 @@ export async function saveCustomCharactersBatch(characters: CharacterProfile[]):
 
 export async function deleteCustomCharacter(id: string): Promise<void> {
   await deleteFromStore(STORES.customCharacters, id);
+}
+
+export async function loadAllMemories(): Promise<CharacterMemory[]> {
+  return getAllFromStore<CharacterMemory>(STORES.memories);
+}
+
+export async function saveCharacterMemory(memory: CharacterMemory): Promise<void> {
+  await putInStore(STORES.memories, memory);
+}
+
+export async function saveMemoriesBatch(memories: CharacterMemory[]): Promise<void> {
+  await putManyInStore(STORES.memories, memories);
+}
+
+export async function loadAllAvatarOverrides(): Promise<CharacterAvatarOverride[]> {
+  return getAllFromStore<CharacterAvatarOverride>(STORES.avatars);
+}
+
+export async function saveAvatarOverride(override: CharacterAvatarOverride): Promise<void> {
+  await putInStore(STORES.avatars, override);
+}
+
+export async function saveAvatarOverridesBatch(overrides: CharacterAvatarOverride[]): Promise<void> {
+  await putManyInStore(STORES.avatars, overrides);
+}
+
+export async function deleteAvatarOverride(characterId: string): Promise<void> {
+  await deleteFromStore(STORES.avatars, characterId);
 }

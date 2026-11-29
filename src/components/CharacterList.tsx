@@ -1,13 +1,16 @@
-import { Plus, Sparkles, Trash2 } from 'lucide-react';
-import { useState } from 'react';
-import type { CharacterProfile, ConversationThread, LanguageCode } from '../types';
+import { Brain, Camera, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import type { CharacterMemory, CharacterProfile, ConversationThread, LanguageCode } from '../types';
 import { getLanguageConfig } from '../core/languages';
 
 interface CharacterListProps {
   characters: CharacterProfile[];
   conversations: Map<string, ConversationThread>;
+  memories: Map<string, CharacterMemory>;
+  avatarOverrides: Record<string, string>;
   hasApiKey: boolean;
   onSelectCharacter: (character: CharacterProfile) => void;
+  onUploadAvatar: (characterId: string, file: File) => void;
   onOpenSettings: () => void;
   onOpenCreateModal: () => void;
   onDeleteCustomCharacter: (id: string) => void;
@@ -16,15 +19,25 @@ interface CharacterListProps {
 export function CharacterList({
   characters,
   conversations,
+  memories,
+  avatarOverrides,
   hasApiKey,
   onSelectCharacter,
+  onUploadAvatar,
   onOpenSettings,
   onOpenCreateModal,
   onDeleteCustomCharacter,
 }: CharacterListProps) {
   const [filter, setFilter] = useState<'all' | LanguageCode>('all');
+  const [pendingAvatarCharId, setPendingAvatarCharId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const visible = characters.filter((c) => (filter === 'all' ? true : c.language === filter));
+
+  const triggerUpload = (charId: string) => {
+    setPendingAvatarCharId(charId);
+    fileInputRef.current?.click();
+  };
 
   return (
     <>
@@ -39,13 +52,28 @@ export function CharacterList({
         </button>
       </header>
 
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file && pendingAvatarCharId) {
+            onUploadAvatar(pendingAvatarCharId, file);
+          }
+          e.target.value = '';
+          setPendingAvatarCharId(null);
+        }}
+      />
+
       <div className="scroll-content">
         {!hasApiKey && (
           <div className="banner">
             <div>
               <strong>離線試玩模式</strong>
               <div className="hint" style={{ color: '#cbd5e1' }}>
-                輸入 Gemini API Key 即可解鎖即時角色對話與文法糾錯
+                輸入 Gemini API Key 即可解鎖即時角色對話、真人語音與文法糾錯
               </div>
             </div>
             <button className="btn btn-primary" onClick={onOpenSettings} type="button">
@@ -83,6 +111,8 @@ export function CharacterList({
             const lang = getLanguageConfig(char.language);
             const thread = conversations.get(char.id);
             const msgCount = thread ? thread.messages.length : 0;
+            const hasMemory = Boolean(memories.get(char.id)?.notes.trim());
+            const avatarSrc = avatarOverrides[char.id] || char.avatarImage;
 
             return (
               <div key={char.id} style={{ position: 'relative' }}>
@@ -93,9 +123,16 @@ export function CharacterList({
                 >
                   <div
                     className="char-avatar"
-                    style={{ background: `${char.accentColor}26`, border: `1px solid ${char.accentColor}66` }}
+                    style={{
+                      background: `${char.accentColor}26`,
+                      border: `1px solid ${char.accentColor}66`,
+                    }}
                   >
-                    {char.avatarEmoji}
+                    {avatarSrc ? (
+                      <img src={avatarSrc} alt={char.name} className="char-avatar-img" />
+                    ) : (
+                      char.avatarEmoji
+                    )}
                   </div>
                   <div className="char-meta">
                     <div className="char-name-row">
@@ -108,27 +145,51 @@ export function CharacterList({
                       {char.roleTitle} ・ {char.scenario}
                     </div>
                     <div className="char-desc">{char.personality}</div>
-                    {msgCount > 0 && (
-                      <div className="hint" style={{ marginTop: 6, color: '#a5b4fc' }}>
-                        已有 {msgCount} 則對話紀錄・點擊繼續練習
-                      </div>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
+                      {msgCount > 0 && (
+                        <span className="hint" style={{ margin: 0, color: '#a5b4fc' }}>
+                          {msgCount} 則對話
+                        </span>
+                      )}
+                      {hasMemory && (
+                        <span className="hint" style={{ margin: 0, color: '#c084fc', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                          <Brain size={12} />
+                          已建立記憶
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </button>
-                {char.isCustom && (
+
+                <div style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', gap: 6 }}>
                   <button
                     className="icon-btn"
-                    style={{ position: 'absolute', right: 12, bottom: 12, width: 30, height: 30 }}
-                    title="刪除自訂角色"
+                    style={{ width: 30, height: 30 }}
+                    title="上傳更換角色頭像"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDeleteCustomCharacter(char.id);
+                      triggerUpload(char.id);
                     }}
                     type="button"
                   >
-                    <Trash2 size={14} color="#fca5a5" />
+                    <Camera size={14} color="#cbd5e1" />
                   </button>
-                )}
+
+                  {char.isCustom && (
+                    <button
+                      className="icon-btn"
+                      style={{ width: 30, height: 30 }}
+                      title="刪除自訂角色"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteCustomCharacter(char.id);
+                      }}
+                      type="button"
+                    >
+                      <Trash2 size={14} color="#fca5a5" />
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}

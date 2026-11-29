@@ -1,7 +1,9 @@
 import {
   ArrowLeft,
+  Brain,
   CheckCircle2,
   Languages,
+  Loader2,
   Mic,
   MicOff,
   RotateCcw,
@@ -19,18 +21,27 @@ import type {
   VocabItem,
   WordLookupResult,
 } from '../types';
-import { lookupWordWithGemini, requestRoleplayTurn } from '../core/gemini';
+import {
+  lookupWordWithGemini,
+  requestRoleplayTurn,
+  summarizeCharacterMemory,
+} from '../core/gemini';
 import { getLanguageConfig, tokenizeDialogue } from '../core/languages';
-import { isSttSupported, speakText, startVoiceRecognition, stopSpeaking } from '../core/voice';
+import { speakSmart } from '../core/speech';
+import { isSttSupported, startVoiceRecognition, stopSpeaking } from '../core/voice';
+import { MemoryModal } from './MemoryModal';
 import { WordLookupModal } from './WordLookupModal';
 
 interface ChatViewProps {
   character: CharacterProfile;
+  avatarSrc?: string;
+  memoryNotes: string;
   messages: ChatMessage[];
   settings: AppSettings;
   vocabulary: VocabItem[];
   onUpdateMessages: (messages: ChatMessage[]) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onUpdateMemory: (notes: string) => void;
   onAddVocab: (item: VocabItem) => void;
   onResetChat: () => void;
   onBack: () => void;
@@ -39,11 +50,14 @@ interface ChatViewProps {
 
 export function ChatView({
   character,
+  avatarSrc,
+  memoryNotes,
   messages,
   settings,
   vocabulary,
   onUpdateMessages,
   onUpdateSettings,
+  onUpdateMemory,
   onAddVocab,
   onResetChat,
   onBack,
@@ -52,7 +66,9 @@ export function ChatView({
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
+  const [showMemoryModal, setShowMemoryModal] = useState(false);
   const stopRecRef = useRef<(() => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -80,19 +96,33 @@ export function ChatView({
     [...messages].reverse().find((m) => m.role === 'assistant' && m.suggestions?.length)
       ?.suggestions ?? [];
 
-  const handleSpeak = (msgId: string, text: string) => {
-    if (speakingMsgId === msgId) {
+  const handleSpeak = async (msgId: string, text: string) => {
+    if (speakingMsgId === msgId || loadingAudioId === msgId) {
       stopSpeaking();
       setSpeakingMsgId(null);
+      setLoadingAudioId(null);
       return;
     }
-    const ok = speakText(text, character.language, settings.speechRate, () => {
-      setSpeakingMsgId(null);
+
+    setLoadingAudioId(msgId);
+    const ok = await speakSmart({
+      text,
+      language: character.language,
+      settings,
+      voiceName: character.voiceName,
+      onEnd: () => {
+        setSpeakingMsgId((curr) => (curr === msgId ? null : curr));
+        setLoadingAudioId((curr) => (curr === msgId ? null : curr));
+      },
+      onFallback: (reason) => onToast(reason),
     });
+
+    setLoadingAudioId(null);
     if (ok) {
       setSpeakingMsgId(msgId);
     } else {
-      onToast('目前瀏覽器不支援語音朗讀');
+      setSpeakingMsgId(null);
+      onToast('朗讀播放失敗，請檢查手機靜音鍵或瀏覽器權限');
     }
   };
 
@@ -151,6 +181,7 @@ export function ChatView({
         userMessage: textToSend,
         difficulty: settings.difficulty,
         koreanPoliteness: settings.koreanPoliteness,
+        memoryNotes,
       });
 
       const assistantMsg: ChatMessage = {
@@ -168,12 +199,11 @@ export function ChatView({
       onUpdateMessages([...nextHistory, assistantMsg]);
 
       if (settings.autoSpeak) {
-        handleSpeak(assistantMsg.id, assistantMsg.text);
+        void handleSpeak(assistantMsg.id, assistantMsg.text);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : '呼叫 Gemini API 失敗';
       onToast(`傳送失敗：${message}`);
-      // Restore user input and revert pending user message so nothing is lost
       onUpdateMessages(messages);
       setInput(textToSend);
     } finally {
@@ -234,9 +264,16 @@ export function ChatView({
           <button className="icon-btn" onClick={onBack} title="返回角色列表" type="button">
             <ArrowLeft size={18} />
           </button>
+          <div className="header-avatar">
+            {avatarSrc ? (
+              <img src={avatarSrc} alt={character.name} className="char-avatar-img" />
+            ) : (
+              character.avatarEmoji
+            )}
+          </div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 700, fontSize: '0.98rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {character.avatarEmoji} {character.name}
+            <div style={{ fontWeight: 700, fontSize: '0.96rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {character.name}
             </div>
             <div className="hint" style={{ margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {lang.flag} {character.scenario}
@@ -262,6 +299,15 @@ export function ChatView({
           )}
 
           <button
+            className={`icon-btn ${memoryNotes.trim() ? 'active' : ''}`}
+            title="角色長期記憶"
+            onClick={() => setShowMemoryModal(true)}
+            type="button"
+          >
+            <Brain size={16} />
+          </button>
+
+          <button
             className={`icon-btn ${settings.showTranslation ? 'active' : ''}`}
             title="切換翻譯顯示"
             onClick={() => onUpdateSettings({ showTranslation: !settings.showTranslation })}
@@ -274,7 +320,7 @@ export function ChatView({
             className="icon-btn"
             title="重新開始對話"
             onClick={() => {
-              if (window.confirm('確定要清空與此角色的對話紀錄並重新開始嗎？')) {
+              if (window.confirm('確定要清空與此角色的對話紀錄並重新開始嗎？（長期記憶會保留）')) {
                 onResetChat();
               }
             }}
@@ -287,7 +333,7 @@ export function ChatView({
 
       <div className="chat-messages">
         <div className="hint" style={{ textAlign: 'center', margin: '0 0 4px' }}>
-          提示：點擊角色台詞中的任一單字，可即時查義並收藏到生字本
+          提示：點擊角色台詞任一單字可查義收藏；點右上角 🧠 可管理角色記憶
         </div>
 
         {messages.map((msg) => (
@@ -362,8 +408,18 @@ export function ChatView({
                     onClick={() => handleSpeak(msg.id, msg.text)}
                     type="button"
                   >
-                    {speakingMsgId === msg.id ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                    {speakingMsgId === msg.id ? '停止' : '朗讀'}
+                    {loadingAudioId === msg.id ? (
+                      <Loader2 size={14} className="spin" />
+                    ) : speakingMsgId === msg.id ? (
+                      <VolumeX size={14} />
+                    ) : (
+                      <Volume2 size={14} />
+                    )}
+                    {loadingAudioId === msg.id
+                      ? '合成中...'
+                      : speakingMsgId === msg.id
+                        ? '停止'
+                        : '朗讀'}
                   </button>
                 </div>
               )}
@@ -439,12 +495,36 @@ export function ChatView({
         <WordLookupModal
           word={lookupWord}
           language={character.language}
+          settings={settings}
           loading={lookupLoading}
           error={lookupError}
           result={lookupResult}
           alreadySaved={alreadySaved}
           onSave={handleSaveVocab}
           onClose={() => setLookupWord(null)}
+          onToast={onToast}
+        />
+      )}
+
+      {showMemoryModal && (
+        <MemoryModal
+          character={character}
+          notes={memoryNotes}
+          canAutoSummarize={messages.some((m) => m.role === 'user')}
+          onSave={(notes) => {
+            onUpdateMemory(notes);
+            onToast('已儲存角色長期記憶');
+          }}
+          onAutoSummarize={() =>
+            summarizeCharacterMemory({
+              apiKey: settings.apiKey,
+              model: settings.model,
+              character,
+              existingNotes: memoryNotes,
+              messages,
+            })
+          }
+          onClose={() => setShowMemoryModal(false)}
         />
       )}
     </>

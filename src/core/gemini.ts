@@ -8,11 +8,14 @@ import type {
   LanguageCode,
   WordLookupResult,
 } from '../types';
+import { getLanguageConfig } from './languages';
 import {
   ROLEPLAY_RESPONSE_SCHEMA,
   WORD_LOOKUP_SCHEMA,
+  buildMemorySummaryPrompt,
   buildRoleplaySystemInstruction,
   buildWordLookupPrompt,
+  createDemoMemorySummary,
   createDemoReply,
   createDemoWordLookup,
   formatConversationPrompt,
@@ -28,17 +31,32 @@ export interface RoleplayRequestOptions {
   userMessage: string;
   difficulty: DifficultyLevel;
   koreanPoliteness: KoreanPoliteness;
+  memoryNotes?: string;
 }
 
 export async function requestRoleplayTurn(options: RoleplayRequestOptions): Promise<AiTurnPayload> {
-  const { apiKey, model, character, history, userMessage, difficulty, koreanPoliteness } = options;
+  const {
+    apiKey,
+    model,
+    character,
+    history,
+    userMessage,
+    difficulty,
+    koreanPoliteness,
+    memoryNotes,
+  } = options;
 
   if (!apiKey.trim()) {
     return createDemoReply(character, userMessage);
   }
 
   const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
-  const systemInstruction = buildRoleplaySystemInstruction(character, difficulty, koreanPoliteness);
+  const systemInstruction = buildRoleplaySystemInstruction(
+    character,
+    difficulty,
+    koreanPoliteness,
+    memoryNotes
+  );
   const prompt = formatConversationPrompt(history, userMessage);
 
   const interaction = await ai.interactions.create({
@@ -96,4 +114,153 @@ export async function lookupWordWithGemini(params: {
   }
 
   return parseWordLookupPayload(text, word);
+}
+
+export async function summarizeCharacterMemory(params: {
+  apiKey: string;
+  model: string;
+  character: CharacterProfile;
+  existingNotes: string;
+  messages: ChatMessage[];
+}): Promise<string> {
+  const { apiKey, model, character, existingNotes, messages } = params;
+
+  if (!apiKey.trim()) {
+    return createDemoMemorySummary(character, existingNotes, messages);
+  }
+
+  const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
+  const prompt = buildMemorySummaryPrompt(character, existingNotes, messages);
+
+  const interaction = await ai.interactions.create({
+    model,
+    system_instruction: 'You maintain concise, accurate memory notes in Traditional Chinese.',
+    input: prompt,
+    store: false,
+  });
+
+  const text = interaction.output_text?.trim();
+  if (!text) {
+    throw new Error('無法產生記憶摘要，請稍後重試。');
+  }
+  return text;
+}
+
+// In-memory TTS cache to avoid redundant API calls for repeated playback
+const ttsAudioCache = new Map<string, string>();
+const MAX_TTS_CACHE_ITEMS = 40;
+
+export function clearTtsCache(): void {
+  ttsAudioCache.clear();
+}
+
+export function getTtsCacheKey(
+  ttsModel: string,
+  voiceName: string,
+  language: LanguageCode,
+  text: string
+): string {
+  return `${ttsModel}|${voiceName}|${language}|${text.trim()}`;
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Wraps raw 16-bit PCM (audio/l16) in a standard 44-byte RIFF WAV header
+ * so iOS Safari and Android Chrome can play it natively in HTMLAudioElement.
+ */
+export function pcm16Base64ToWavDataUrl(base64Pcm: string, sampleRate = 24000): string {
+  const pcmBytes = base64ToUint8Array(base64Pcm);
+  const wav = new Uint8Array(44 + pcmBytes.length);
+  const view = new DataView(wav.buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcmBytes.length, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // AudioFormat = PCM
+  view.setUint16(22, 1, true); // Channels = 1
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // ByteRate
+  view.setUint16(32, 2, true); // BlockAlign
+  view.setUint16(34, 16, true); // BitsPerSample
+  writeStr(36, 'data');
+  view.setUint32(40, pcmBytes.length, true);
+  wav.set(pcmBytes, 44);
+
+  return `data:audio/wav;base64,${uint8ArrayToBase64(wav)}`;
+}
+
+export async function synthesizeSpeechWithGemini(params: {
+  apiKey: string;
+  ttsModel: string;
+  text: string;
+  language: LanguageCode;
+  voiceName?: string;
+}): Promise<string> {
+  const { apiKey, ttsModel, text, language } = params;
+  const voiceName = params.voiceName || (language === 'ko' ? 'leda' : 'aoede');
+  const cacheKey = getTtsCacheKey(ttsModel, voiceName, language, text);
+
+  const cached = ttsAudioCache.get(cacheKey);
+  if (cached) return cached;
+
+  if (!apiKey.trim()) {
+    throw new Error('未設定 Gemini API Key，無法使用 Gemini 語音');
+  }
+
+  const langConfig = getLanguageConfig(language);
+  const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
+
+  const interaction = await ai.interactions.create({
+    model: ttsModel,
+    input: text.trim(),
+    store: false,
+    response_modalities: ['audio'],
+    generation_config: {
+      speech_config: [{ voice: voiceName, language: langConfig.speechLang }],
+    },
+  });
+
+  const audio = interaction.output_audio;
+  if (!audio?.data) {
+    throw new Error('Gemini TTS 未回傳音訊資料');
+  }
+
+  const mime = (audio.mime_type || 'audio/wav').toLowerCase();
+  const dataUrl =
+    mime.includes('l16') || mime.includes('pcm')
+      ? pcm16Base64ToWavDataUrl(audio.data, 24000)
+      : `data:${audio.mime_type || 'audio/wav'};base64,${audio.data}`;
+
+  if (ttsAudioCache.size >= MAX_TTS_CACHE_ITEMS) {
+    const oldestKey = ttsAudioCache.keys().next().value;
+    if (oldestKey) ttsAudioCache.delete(oldestKey);
+  }
+  ttsAudioCache.set(cacheKey, dataUrl);
+
+  return dataUrl;
 }

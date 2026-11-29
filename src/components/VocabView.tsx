@@ -1,18 +1,31 @@
-import { BookOpen, Search, Trash2, Volume2 } from 'lucide-react';
-import { useState } from 'react';
-import type { LanguageCode, VocabItem } from '../types';
+import { BookOpen, Layers, Search, Trash2, Volume2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import type { AppSettings, LanguageCode, SrsRating, VocabItem } from '../types';
 import { getLanguageConfig } from '../core/languages';
-import { speakText } from '../core/voice';
+import { speakSmart } from '../core/speech';
+import { formatNextReviewLabel, getDueVocabItems } from '../core/srs';
+import { SrsReviewModal } from './SrsReviewModal';
 
 interface VocabViewProps {
   vocabulary: VocabItem[];
-  speechRate: number;
+  settings: AppSettings;
+  onRateVocab: (item: VocabItem, rating: SrsRating) => void;
   onDelete: (id: string) => void;
+  onToast: (msg: string) => void;
 }
 
-export function VocabView({ vocabulary, speechRate, onDelete }: VocabViewProps) {
+export function VocabView({
+  vocabulary,
+  settings,
+  onRateVocab,
+  onDelete,
+  onToast,
+}: VocabViewProps) {
   const [query, setQuery] = useState('');
   const [langFilter, setLangFilter] = useState<'all' | LanguageCode>('all');
+  const [showReview, setShowReview] = useState(false);
+
+  const dueItems = useMemo(() => getDueVocabItems(vocabulary), [vocabulary]);
 
   const filtered = vocabulary.filter((item) => {
     if (langFilter !== 'all' && item.language !== langFilter) return false;
@@ -32,6 +45,15 @@ export function VocabView({ vocabulary, speechRate, onDelete }: VocabViewProps) 
           <BookOpen size={20} color="#ec4899" />
           生字本 ({vocabulary.length})
         </h1>
+        <button
+          className="btn btn-primary"
+          disabled={dueItems.length === 0}
+          onClick={() => setShowReview(true)}
+          type="button"
+        >
+          <Layers size={15} />
+          複習 ({dueItems.length})
+        </button>
       </header>
 
       <div className="scroll-content">
@@ -90,16 +112,26 @@ export function VocabView({ vocabulary, speechRate, onDelete }: VocabViewProps) 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <strong style={{ fontSize: '1.08rem' }}>{item.word}</strong>
                       <span className="badge">{lang.flag} {item.partOfSpeech || lang.label}</span>
-                      {item.pronunciation && (
-                        <span className="hint" style={{ margin: 0 }}>{item.pronunciation}</span>
-                      )}
+                      <span className="badge" style={{ color: '#c4b5fd' }}>
+                        {formatNextReviewLabel(item)}
+                      </span>
                     </div>
+                    {item.pronunciation && (
+                      <div className="hint" style={{ marginTop: 2 }}>{item.pronunciation}</div>
+                    )}
                     <div style={{ marginTop: 6, fontSize: '0.93rem' }}>{item.meaning}</div>
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button
                       className="icon-btn"
-                      onClick={() => speakText(item.word, item.language, speechRate)}
+                      onClick={() => {
+                        void speakSmart({
+                          text: item.word,
+                          language: item.language,
+                          settings,
+                          onFallback: (msg) => onToast(msg),
+                        });
+                      }}
                       title="朗讀"
                       type="button"
                     >
@@ -136,6 +168,16 @@ export function VocabView({ vocabulary, speechRate, onDelete }: VocabViewProps) 
           })
         )}
       </div>
+
+      {showReview && (
+        <SrsReviewModal
+          items={dueItems}
+          settings={settings}
+          onRate={onRateVocab}
+          onClose={() => setShowReview(false)}
+          onToast={onToast}
+        />
+      )}
     </>
   );
 }

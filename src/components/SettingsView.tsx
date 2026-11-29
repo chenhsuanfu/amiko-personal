@@ -1,7 +1,7 @@
-import { Download, Eye, EyeOff, KeyRound, Settings as SettingsIcon, Sliders, Upload } from 'lucide-react';
+import { Download, Eye, EyeOff, KeyRound, Settings as SettingsIcon, Sliders, Upload, Volume2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { AppSettings, DifficultyLevel, KoreanPoliteness } from '../types';
-import { RECOMMENDED_MODELS } from '../types';
+import type { AppSettings, DifficultyLevel, KoreanPoliteness, TtsEngine } from '../types';
+import { RECOMMENDED_MODELS, RECOMMENDED_TTS_MODELS } from '../types';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -77,8 +77,69 @@ export function SettingsView({
 
         <section className="card">
           <h3>
+            <Volume2 size={17} color="#f472b6" />
+            語音朗讀引擎（TTS）
+          </h3>
+
+          <div className="field">
+            <label>朗讀引擎</label>
+            <select
+              className="select"
+              value={settings.ttsEngine}
+              onChange={(e) => onUpdate({ ttsEngine: e.target.value as TtsEngine })}
+            >
+              <option value="gemini">Gemini 真人語音（推薦・手機最穩定自然）</option>
+              <option value="browser">瀏覽器內建語音（免費免額度）</option>
+            </select>
+            <div className="hint">
+              Gemini 語音已內建快取，重複點同一句不會重複計費；未設 Key 或離線時會自動改用瀏覽器語音。
+            </div>
+          </div>
+
+          {settings.ttsEngine === 'gemini' && (
+            <div className="field">
+              <label>Gemini 語音模型</label>
+              <select
+                className="select"
+                value={settings.ttsModel}
+                onChange={(e) => onUpdate({ ttsModel: e.target.value })}
+              >
+                {RECOMMENDED_TTS_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="toggle-row">
+            <span>AI 回覆後自動朗讀</span>
+            <input
+              type="checkbox"
+              checked={settings.autoSpeak}
+              onChange={(e) => onUpdate({ autoSpeak: e.target.checked })}
+            />
+          </div>
+
+          <div className="field" style={{ marginTop: 10 }}>
+            <label>語音朗讀語速：{settings.speechRate.toFixed(2)}x</label>
+            <input
+              type="range"
+              min="0.65"
+              max="1.3"
+              step="0.05"
+              style={{ width: '100%' }}
+              value={settings.speechRate}
+              onChange={(e) => onUpdate({ speechRate: parseFloat(e.target.value) })}
+            />
+          </div>
+        </section>
+
+        <section className="card">
+          <h3>
             <Sliders size={17} color="#10b981" />
-            學習與語音偏好
+            學習偏好
           </h3>
 
           <div className="field">
@@ -124,34 +185,12 @@ export function SettingsView({
               onChange={(e) => onUpdate({ showRomanization: e.target.checked })}
             />
           </div>
-
-          <div className="toggle-row">
-            <span>AI 回覆後自動朗讀</span>
-            <input
-              type="checkbox"
-              checked={settings.autoSpeak}
-              onChange={(e) => onUpdate({ autoSpeak: e.target.checked })}
-            />
-          </div>
-
-          <div className="field" style={{ marginTop: 10 }}>
-            <label>語音朗讀語速：{settings.speechRate.toFixed(2)}x</label>
-            <input
-              type="range"
-              min="0.65"
-              max="1.3"
-              step="0.05"
-              style={{ width: '100%' }}
-              value={settings.speechRate}
-              onChange={(e) => onUpdate({ speechRate: parseFloat(e.target.value) })}
-            />
-          </div>
         </section>
 
         <section className="card">
-          <h3>資料備份與還原（IndexedDB）</h3>
+          <h3>資料備份與還原（IndexedDB v2）</h3>
           <p className="hint" style={{ marginTop: 0, marginBottom: 12 }}>
-            匯出檔案包含自訂角色、對話紀錄與生字本（不含 API Key），匯入時採非破壞性合併。
+            匯出檔案包含自訂角色、角色頭像、長期記憶、對話紀錄與生字本（不含 API Key），相容匯入 V1 與 V2 備份檔。
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <button className="btn btn-secondary" onClick={onExportBackup} type="button">

@@ -10,7 +10,14 @@ import {
 } from '../src/core/prompts.ts';
 import { requestRoleplayTurn } from '../src/core/gemini.ts';
 import { parseBackupBundle } from '../src/core/backup.ts';
-import type { DifficultyLevel, KoreanPoliteness, LanguageCode } from '../src/types.ts';
+import { formatNextReviewLabel, rateVocabItem } from '../src/core/srs.ts';
+import type {
+  DifficultyLevel,
+  KoreanPoliteness,
+  LanguageCode,
+  SrsRating,
+  VocabItem,
+} from '../src/types.ts';
 import { DEFAULT_SETTINGS } from '../src/types.ts';
 
 interface CliOptions {
@@ -21,9 +28,11 @@ interface CliOptions {
   lang?: LanguageCode;
   characterId?: string;
   message?: string;
+  memory?: string;
   difficulty: DifficultyLevel;
   politeness: KoreanPoliteness;
   model: string;
+  rating: SrsRating;
   inputPath?: string;
   outDir?: string;
 }
@@ -37,6 +46,7 @@ function parseArgs(argv: string[]): CliOptions {
     difficulty: DEFAULT_SETTINGS.difficulty,
     politeness: DEFAULT_SETTINGS.koreanPoliteness,
     model: DEFAULT_SETTINGS.model,
+    rating: 'good',
   };
 
   const positional: string[] = [];
@@ -54,12 +64,16 @@ function parseArgs(argv: string[]): CliOptions {
       opts.characterId = argv[++i];
     } else if (arg === '--message' && argv[i + 1]) {
       opts.message = argv[++i];
+    } else if (arg === '--memory' && argv[i + 1]) {
+      opts.memory = argv[++i];
     } else if (arg === '--difficulty' && argv[i + 1]) {
       opts.difficulty = argv[++i] as DifficultyLevel;
     } else if (arg === '--politeness' && argv[i + 1]) {
       opts.politeness = argv[++i] as KoreanPoliteness;
     } else if (arg === '--model' && argv[i + 1]) {
       opts.model = argv[++i];
+    } else if (arg === '--rating' && argv[i + 1]) {
+      opts.rating = argv[++i] as SrsRating;
     } else if (arg === '--input' && argv[i + 1]) {
       opts.inputPath = argv[++i];
     } else if (arg === '--out-dir' && argv[i + 1]) {
@@ -97,11 +111,12 @@ async function main(): Promise<void> {
 
   if (opts.command === 'help') {
     const usage = [
-      'Amiko CLI (Human & Agent Dual-Track)',
+      'Amiko CLI v2 (Human & Agent Dual-Track)',
       '',
       'Commands:',
       '  list-characters [--lang en|ko] [--json] [--headless]',
-      '  simulate-turn --character <id> --message <text> [--difficulty beginner|intermediate|advanced] [--politeness polite|casual|formal] [--dry-run] [--json] [--headless] [--out-dir ./output]',
+      '  simulate-turn --character <id> --message <text> [--memory <notes>] [--difficulty beginner|intermediate|advanced] [--politeness polite|casual|formal] [--dry-run] [--json] [--headless] [--out-dir ./output]',
+      '  test-srs [--rating again|hard|good|easy] [--dry-run] [--json] [--headless]',
       '  validate-backup --input <backup.json> [--dry-run] [--json] [--headless]',
       '',
       'Exit Codes: 0 = success, 1 = runtime/validation error, 2 = usage/config error',
@@ -110,8 +125,8 @@ async function main(): Promise<void> {
       opts,
       {
         status: 'ok',
-        commands: ['list-characters', 'simulate-turn', 'validate-backup'],
-        flags: ['--headless', '--non-interactive', '--dry-run', '--json', '--out-dir'],
+        commands: ['list-characters', 'simulate-turn', 'test-srs', 'validate-backup'],
+        flags: ['--headless', '--non-interactive', '--dry-run', '--json', '--memory', '--out-dir'],
       },
       usage
     );
@@ -121,9 +136,33 @@ async function main(): Promise<void> {
   if (opts.command === 'list-characters') {
     const chars = BUILTIN_CHARACTERS.filter((c) => (opts.lang ? c.language === opts.lang : true));
     const human = chars
-      .map((c) => `- [${c.language}] ${c.id}: ${c.name} (${c.roleTitle} / ${c.scenario})`)
+      .map((c) => `- [${c.language}] ${c.id}: ${c.name} (${c.roleTitle} / voice=${c.voiceName ?? 'default'})`)
       .join('\n');
     emit(opts, { status: 'ok', count: chars.length, characters: chars }, human);
+    process.exit(0);
+  }
+
+  if (opts.command === 'test-srs') {
+    const sample: VocabItem = {
+      id: 'srs-sample',
+      word: '아메리카노',
+      language: 'ko',
+      meaning: '美式咖啡',
+      createdAt: Date.now(),
+    };
+    const updated = rateVocabItem(sample, opts.rating);
+    const label = formatNextReviewLabel(updated);
+    emit(
+      opts,
+      {
+        status: 'ok',
+        dryRun: opts.dryRun,
+        rating: opts.rating,
+        nextReviewLabel: label,
+        updated,
+      },
+      `[SRS] rating=${opts.rating} -> intervalDays=${updated.intervalDays}, ease=${updated.easeFactor}, label=${label}`
+    );
     process.exit(0);
   }
 
@@ -144,7 +183,8 @@ async function main(): Promise<void> {
     const systemInstruction = buildRoleplaySystemInstruction(
       character,
       opts.difficulty,
-      opts.politeness
+      opts.politeness,
+      opts.memory
     );
     const prompt = formatConversationPrompt([], message);
 
@@ -157,6 +197,7 @@ async function main(): Promise<void> {
         characterId: character.id,
         language: character.language,
         model: opts.model,
+        memoryInjected: Boolean(opts.memory?.trim()),
         systemInstructionPreview: systemInstruction,
         promptPreview: prompt,
         schemaRequiredFields: ROLEPLAY_RESPONSE_SCHEMA.required,
@@ -171,6 +212,7 @@ async function main(): Promise<void> {
         opts,
         result,
         `[DRY-RUN] 角色：${character.name} (${character.language})\n` +
+          `記憶注入：${opts.memory?.trim() ? '是' : '否'}\n` +
           `動作：${demo.action}\n` +
           `台詞：${demo.dialogue}\n` +
           `翻譯：${demo.translation}` +
@@ -201,6 +243,7 @@ async function main(): Promise<void> {
       userMessage: message,
       difficulty: opts.difficulty,
       koreanPoliteness: opts.politeness,
+      memoryNotes: opts.memory,
     });
 
     const result: Record<string, unknown> = {
@@ -244,12 +287,14 @@ async function main(): Promise<void> {
         customCharacters: bundle.customCharacters.length,
         conversations: bundle.conversations.length,
         vocabulary: bundle.vocabulary.length,
+        memories: bundle.memories?.length ?? 0,
+        avatarOverrides: Object.keys(bundle.avatarOverrides ?? {}).length,
       },
     };
     emit(
       opts,
       summary,
-      `備份檔驗證通過 (v${bundle.version})：${bundle.customCharacters.length} 自訂角色、${bundle.conversations.length} 對話串、${bundle.vocabulary.length} 生字`
+      `備份檔驗證通過 (v${bundle.version})：${bundle.customCharacters.length} 自訂角色、${bundle.conversations.length} 對話串、${bundle.vocabulary.length} 生字、${bundle.memories?.length ?? 0} 記憶`
     );
     process.exit(0);
   }

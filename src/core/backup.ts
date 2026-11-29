@@ -1,19 +1,22 @@
 import type {
   AppSettings,
   BackupBundle,
+  CharacterMemory,
   CharacterProfile,
   ConversationThread,
   VocabItem,
 } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
 
-export const BACKUP_SCHEMA_VERSION = 1;
+export const BACKUP_SCHEMA_VERSION = 2;
 
 export function createBackupBundle(params: {
   settings: AppSettings;
   customCharacters: CharacterProfile[];
   conversations: ConversationThread[];
   vocabulary: VocabItem[];
+  memories?: CharacterMemory[];
+  avatarOverrides?: Record<string, string>;
 }): BackupBundle {
   const { apiKey: _strippedApiKey, ...safeSettings } = params.settings;
   return {
@@ -23,6 +26,8 @@ export function createBackupBundle(params: {
     customCharacters: params.customCharacters,
     conversations: params.conversations,
     vocabulary: params.vocabulary,
+    memories: params.memories ?? [],
+    avatarOverrides: params.avatarOverrides ?? {},
   };
 }
 
@@ -31,13 +36,18 @@ export function parseBackupBundle(rawJson: string): BackupBundle {
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('備份檔案格式無效（非 JSON 物件）');
   }
-  if (typeof parsed.version !== 'number' || parsed.version > BACKUP_SCHEMA_VERSION) {
+  if (typeof parsed.version !== 'number' || parsed.version < 1 || parsed.version > BACKUP_SCHEMA_VERSION) {
     throw new Error(`不支援的備份版本：${String(parsed.version)}`);
   }
 
   const customCharacters = Array.isArray(parsed.customCharacters) ? parsed.customCharacters : [];
   const conversations = Array.isArray(parsed.conversations) ? parsed.conversations : [];
   const vocabulary = Array.isArray(parsed.vocabulary) ? parsed.vocabulary : [];
+  const memories = Array.isArray(parsed.memories) ? parsed.memories : [];
+  const avatarOverrides =
+    parsed.avatarOverrides && typeof parsed.avatarOverrides === 'object'
+      ? parsed.avatarOverrides
+      : {};
 
   const { apiKey: _defaultKey, ...defaultSafeSettings } = DEFAULT_SETTINGS;
   const mergedSettings = {
@@ -52,25 +62,37 @@ export function parseBackupBundle(rawJson: string): BackupBundle {
     customCharacters,
     conversations,
     vocabulary,
+    memories,
+    avatarOverrides,
   };
 }
 
 /**
  * Non-destructive merge using hash maps/sets (O(n)) so existing records are preserved
- * and incoming newer records are cleanly integrated.
+ * and incoming newer records are cleanly integrated (v1 and v2 compatible).
  */
 export function mergeBackupData(
   current: {
     customCharacters: CharacterProfile[];
     conversations: ConversationThread[];
     vocabulary: VocabItem[];
+    memories?: CharacterMemory[];
+    avatarOverrides?: Record<string, string>;
   },
   incoming: BackupBundle
 ): {
   customCharacters: CharacterProfile[];
   conversations: ConversationThread[];
   vocabulary: VocabItem[];
-  stats: { addedCharacters: number; updatedThreads: number; addedVocab: number };
+  memories: CharacterMemory[];
+  avatarOverrides: Record<string, string>;
+  stats: {
+    addedCharacters: number;
+    updatedThreads: number;
+    addedVocab: number;
+    updatedMemories: number;
+    updatedAvatars: number;
+  };
 } {
   const charMap = new Map<string, CharacterProfile>();
   for (const c of current.customCharacters) charMap.set(c.id, c);
@@ -107,11 +129,33 @@ export function mergeBackupData(
     }
   }
 
+  const memMap = new Map<string, CharacterMemory>();
+  for (const m of current.memories ?? []) memMap.set(m.characterId, m);
+  let updatedMemories = 0;
+  for (const m of incoming.memories ?? []) {
+    const existing = memMap.get(m.characterId);
+    if (!existing || m.updatedAt > existing.updatedAt) {
+      memMap.set(m.characterId, m);
+      updatedMemories += 1;
+    }
+  }
+
+  const mergedAvatars: Record<string, string> = { ...(current.avatarOverrides ?? {}) };
+  let updatedAvatars = 0;
+  for (const [charId, dataUrl] of Object.entries(incoming.avatarOverrides ?? {})) {
+    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/') && !mergedAvatars[charId]) {
+      mergedAvatars[charId] = dataUrl;
+      updatedAvatars += 1;
+    }
+  }
+
   return {
     customCharacters: Array.from(charMap.values()),
     conversations: Array.from(threadMap.values()),
     vocabulary: mergedVocab.sort((a, b) => b.createdAt - a.createdAt),
-    stats: { addedCharacters, updatedThreads, addedVocab },
+    memories: Array.from(memMap.values()),
+    avatarOverrides: mergedAvatars,
+    stats: { addedCharacters, updatedThreads, addedVocab, updatedMemories, updatedAvatars },
   };
 }
 

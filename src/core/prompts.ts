@@ -98,7 +98,8 @@ export const WORD_LOOKUP_SCHEMA = {
 export function buildRoleplaySystemInstruction(
   character: CharacterProfile,
   difficulty: DifficultyLevel,
-  koreanPoliteness: KoreanPoliteness
+  koreanPoliteness: KoreanPoliteness,
+  memoryNotes?: string
 ): string {
   const lang = getLanguageConfig(character.language);
   const politenessLine =
@@ -106,20 +107,63 @@ export function buildRoleplaySystemInstruction(
       ? `- Korean Speech Level: ${KOREAN_POLITENESS_GUIDANCE[koreanPoliteness]}`
       : '- English Style: Natural everyday spoken English, highlighting idiomatic phrasing when helpful.';
 
-  return [
+  const lines = [
     `You are roleplaying as "${character.name}" (${character.roleTitle}) in an immersive language learning app called Amiko.`,
     `Scenario: ${character.scenario}`,
     `Personality: ${character.personality}`,
     `Target Language: ${lang.nativeLabel} (${lang.code})`,
     `Learner Native Language for explanations & translations: Traditional Chinese (繁體中文).`,
+  ];
+
+  if (memoryNotes && memoryNotes.trim()) {
+    lines.push(
+      `Long-term Memory about this learner (naturally remember and reference when relevant, without reciting robotically):`,
+      memoryNotes.trim()
+    );
+  }
+
+  lines.push(
     `Rules:`,
     `- Stay completely in character during "action" and "dialogue".`,
     `- ${DIFFICULTY_GUIDANCE[difficulty]}`,
     politenessLine,
     `- Evaluate the user's latest message in "correction". If the user's sentence is already natural and accurate, set hasError to false and still provide brief encouraging praise in Traditional Chinese (and an optional naturalAlternative if useful). If there is a grammar, word choice, or politeness error, set hasError to true and provide the corrected sentence plus a concise explanation in Traditional Chinese.`,
     `- Provide 2 to 3 short, practical "suggestions" in ${lang.nativeLabel} that the learner can click to reply next.`,
-    `- Always output strictly valid JSON matching the requested schema.`,
-  ].join('\n');
+    `- Always output strictly valid JSON matching the requested schema.`
+  );
+
+  return lines.join('\n');
+}
+
+export function buildMemorySummaryPrompt(
+  character: CharacterProfile,
+  existingNotes: string,
+  messages: ChatMessage[]
+): string {
+  const recent = messages.slice(-24);
+  const transcript = recent
+    .map((m) => `${m.role === 'user' ? 'Learner' : character.name}: ${m.text}`)
+    .join('\n');
+
+  return [
+    `Update the concise long-term memory notes that "${character.name}" keeps about the learner.`,
+    `Write in Traditional Chinese (繁體中文) as 3-6 concise bullet points covering: learner's background/interests/preferences mentioned, topics discussed together, and recurring language habits or goals.`,
+    `Keep it under 220 Chinese characters. Do NOT include sensitive secrets.`,
+    existingNotes.trim() ? `Existing memory notes:\n${existingNotes.trim()}` : 'Existing memory notes: (none)',
+    `Recent conversation:\n${transcript || '(no conversation yet)'}`,
+    `Return only the updated bullet-point memory notes in plain text.`,
+  ].join('\n\n');
+}
+
+export function createDemoMemorySummary(
+  character: CharacterProfile,
+  existingNotes: string,
+  messages: ChatMessage[]
+): string {
+  const userMsgs = messages.filter((m) => m.role === 'user');
+  const latest = userMsgs[userMsgs.length - 1]?.text ?? '尚未有對話內容';
+  const base = existingNotes.trim() ? `${existingNotes.trim()}\n` : '';
+  return `${base}• 【離線試玩記憶】與 ${character.name} 練習過 ${userMsgs.length} 輪對話，最近一句：「${latest.slice(0, 40)}」`;
 }
 
 export function formatConversationPrompt(
@@ -221,9 +265,6 @@ export function buildWordLookupPrompt(
   ].join('\n');
 }
 
-/**
- * Offline demo reply when the user has not configured a GEMINI_API_KEY yet.
- */
 export function createDemoReply(character: CharacterProfile, userText: string): AiTurnPayload {
   const trimmed = userText.trim();
   if (character.language === 'ko') {
@@ -254,7 +295,7 @@ export function createDemoReply(character: CharacterProfile, userText: string): 
       original: trimmed,
       corrected: trimmed,
       explanation: '【離線試玩模式】填上 Gemini API Key 後，每輪都會自動檢查你的文法與道地說法。',
-      naturalAlternative: "Could I get an iced latte to go, please?",
+      naturalAlternative: 'Could I get an iced latte to go, please?',
     },
     suggestions: [
       'Could I get an iced oat latte, please?',

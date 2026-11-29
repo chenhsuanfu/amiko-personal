@@ -1,6 +1,7 @@
-import { X } from 'lucide-react';
-import { useState } from 'react';
+import { Camera, X } from 'lucide-react';
+import { useRef, useState } from 'react';
 import type { CharacterProfile, DifficultyLevel, KoreanPoliteness, LanguageCode } from '../types';
+import { compressAvatarFile } from '../core/image';
 
 interface CustomCharacterModalProps {
   onCreate: (character: CharacterProfile) => void;
@@ -18,8 +19,21 @@ export function CustomCharacterModal({ onCreate, onClose }: CustomCharacterModal
   const [personality, setPersonality] = useState('');
   const [greetingDialogue, setGreetingDialogue] = useState('');
   const [avatarEmoji, setAvatarEmoji] = useState('🎭');
+  const [avatarImage, setAvatarImage] = useState<string | undefined>(undefined);
+  const [imageError, setImageError] = useState<string | null>(null);
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('intermediate');
   const [politeness, setPoliteness] = useState<KoreanPoliteness>('polite');
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileChange = async (file: File) => {
+    setImageError(null);
+    try {
+      const dataUrl = await compressAvatarFile(file);
+      setAvatarImage(dataUrl);
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : '圖片處理失敗');
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,7 +51,9 @@ export function CustomCharacterModal({ onCreate, onClose }: CustomCharacterModal
       id: `custom-${Date.now()}`,
       name: name.trim(),
       avatarEmoji,
+      avatarImage,
       accentColor: color,
+      voiceName: language === 'ko' ? 'leda' : 'aoede',
       language,
       scenario: scenario.trim(),
       roleTitle: roleTitle.trim() || (language === 'ko' ? '韓文對話夥伴' : '英文對話夥伴'),
@@ -45,9 +61,10 @@ export function CustomCharacterModal({ onCreate, onClose }: CustomCharacterModal
       greetingAction: `${name.trim()}微笑著看向你，準備好開始今天的對話。`,
       greetingDialogue: greetingDialogue.trim() || defaultGreeting,
       greetingTranslation: greetingDialogue.trim() ? '（自訂開場白）' : defaultTranslation,
-      greetingRomanization: language === 'ko' && !greetingDialogue.trim()
-        ? 'Annyeonghaseyo! Oneul eotteon iyagireul nanwo bolkkayo?'
-        : undefined,
+      greetingRomanization:
+        language === 'ko' && !greetingDialogue.trim()
+          ? 'Annyeonghaseyo! Oneul eotteon iyagireul nanwo bolkkayo?'
+          : undefined,
       defaultDifficulty: difficulty,
       defaultPoliteness: language === 'ko' ? politeness : undefined,
       isCustom: true,
@@ -69,20 +86,67 @@ export function CustomCharacterModal({ onCreate, onClose }: CustomCharacterModal
 
         <form onSubmit={handleSubmit}>
           <div className="field">
-            <label>頭像圖示</label>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {EMOJI_OPTIONS.map((em) => (
+            <label>角色頭像（可上傳圖片或選擇圖示）</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+              <div
+                className="char-avatar"
+                style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}
+              >
+                {avatarImage ? (
+                  <img src={avatarImage} alt="preview" className="char-avatar-img" />
+                ) : (
+                  avatarEmoji
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
-                  key={em}
                   type="button"
-                  className={`icon-btn ${avatarEmoji === em ? 'active' : ''}`}
-                  style={{ fontSize: '1.2rem' }}
-                  onClick={() => setAvatarEmoji(em)}
+                  className="btn btn-secondary"
+                  onClick={() => fileRef.current?.click()}
                 >
-                  {em}
+                  <Camera size={15} />
+                  上傳照片
                 </button>
-              ))}
+                {avatarImage && (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => setAvatarImage(undefined)}
+                  >
+                    清除圖片
+                  </button>
+                )}
+              </div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleFileChange(file);
+                  e.target.value = '';
+                }}
+              />
             </div>
+
+            {imageError && <div className="hint" style={{ color: '#fca5a5' }}>{imageError}</div>}
+
+            {!avatarImage && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {EMOJI_OPTIONS.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    className={`icon-btn ${avatarEmoji === em ? 'active' : ''}`}
+                    style={{ fontSize: '1.2rem' }}
+                    onClick={() => setAvatarEmoji(em)}
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="field">

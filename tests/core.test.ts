@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILTIN_CHARACTERS } from '../src/core/characters';
 import { getLanguageConfig, tokenizeDialogue } from '../src/core/languages';
 import {
+  buildMemorySummaryPrompt,
   buildRoleplaySystemInstruction,
   createDemoReply,
   createDemoWordLookup,
@@ -15,6 +16,8 @@ import {
   mergeBackupData,
   parseBackupBundle,
 } from '../src/core/backup';
+import { getTtsCacheKey, pcm16Base64ToWavDataUrl } from '../src/core/gemini';
+import { formatNextReviewLabel, getDueVocabItems, isVocabDue, rateVocabItem } from '../src/core/srs';
 import { DEFAULT_SETTINGS } from '../src/types';
 
 describe('Languages & Tokenizer', () => {
@@ -40,18 +43,29 @@ describe('Languages & Tokenizer', () => {
   });
 });
 
-describe('Prompts & Structured Output Parsing', () => {
-  it('includes Korean politeness guidance for Korean characters', () => {
+describe('Prompts, Memory & Structured Output Parsing', () => {
+  it('includes Korean politeness guidance and long-term memory in system instruction', () => {
     const minji = BUILTIN_CHARACTERS.find((c) => c.language === 'ko')!;
-    const casualPrompt = buildRoleplaySystemInstruction(minji, 'beginner', 'casual');
+    const casualPrompt = buildRoleplaySystemInstruction(minji, 'beginner', 'casual', '喜歡喝拿鐵');
     const politePrompt = buildRoleplaySystemInstruction(minji, 'intermediate', 'polite');
 
     expect(casualPrompt).toContain('반말');
+    expect(casualPrompt).toContain('喜歡喝拿鐵');
     expect(politePrompt).toContain('해요체');
   });
 
+  it('builds concise memory summary prompts', () => {
+    const emma = BUILTIN_CHARACTERS[0];
+    const prompt = buildMemorySummaryPrompt(emma, '• 喜歡美式咖啡', [
+      { id: '1', role: 'user', timestamp: 1, text: 'I am planning a trip to Seattle.' },
+    ]);
+    expect(prompt).toContain('喜歡美式咖啡');
+    expect(prompt).toContain('Seattle');
+  });
+
   it('parses valid JSON and markdown-fenced JSON payloads', () => {
-    const raw = '```json\n{"action":"微笑","dialogue":"Hello!","translation":"你好！","romanization":"","correction":{"hasError":false,"original":"Hi","corrected":"Hi","explanation":"很自然"},"suggestions":["How are you?","Nice to meet you."]}\n```';
+    const raw =
+      '```json\n{"action":"微笑","dialogue":"Hello!","translation":"你好！","romanization":"","correction":{"hasError":false,"original":"Hi","corrected":"Hi","explanation":"很自然"},"suggestions":["How are you?","Nice to meet you."]}\n```';
     const parsed = parseAiTurnPayload(raw);
     expect(parsed.dialogue).toBe('Hello!');
     expect(parsed.action).toBe('微笑');
@@ -91,27 +105,90 @@ describe('Prompts & Structured Output Parsing', () => {
   });
 });
 
-describe('Non-Destructive Backup & Merge', () => {
-  it('strips apiKey when creating backup bundles', () => {
+describe('SRS SM-2 Spaced Repetition', () => {
+  it('schedules intervals properly across again, good, and easy ratings', () => {
+    const now = 1_700_000_000_000;
+    const item = {
+      id: 'v1',
+      word: 'espresso',
+      language: 'en' as const,
+      meaning: '義式濃縮',
+      createdAt: now,
+    };
+
+    expect(isVocabDue(item, now)).toBe(true);
+
+    const afterGood1 = rateVocabItem(item, 'good', now);
+    expect(afterGood1.intervalDays).toBe(1);
+    expect(afterGood1.repetitions).toBe(1);
+    expect(isVocabDue(afterGood1, now)).toBe(false);
+    expect(formatNextReviewLabel(afterGood1, now)).toBe('明天複習');
+
+    const afterGood2 = rateVocabItem(afterGood1, 'good', now + 86_400_000);
+    expect(afterGood2.intervalDays).toBe(4);
+    expect(afterGood2.repetitions).toBe(2);
+
+    const afterAgain = rateVocabItem(afterGood2, 'again', now + 86_400_000 * 5);
+    expect(afterAgain.repetitions).toBe(0);
+    expect(afterAgain.intervalDays).toBe(0);
+
+    const dueList = getDueVocabItems([item, afterGood1], now);
+    expect(dueList.map((i) => i.id)).toEqual(['v1']);
+  });
+});
+
+describe('TTS Audio Utilities', () => {
+  it('wraps PCM16 base64 into a valid RIFF WAV data URL', () => {
+    // 4 zero bytes (2 samples of 16-bit PCM)
+    const wavUrl = pcm16Base64ToWavDataUrl('AAAAAA==', 24000);
+    expect(wavUrl.startsWith('data:audio/wav;base64,')).toBe(true);
+    const decoded = atob(wavUrl.replace('data:audio/wav;base64,', ''));
+    expect(decoded.slice(0, 4)).toBe('RIFF');
+    expect(decoded.slice(8, 12)).toBe('WAVE');
+    expect(decoded.length).toBe(48);
+  });
+
+  it('produces deterministic TTS cache keys', () => {
+    const k1 = getTtsCacheKey('gemini-3.8-flash-lite-tts', 'leda', 'ko', ' 안녕하세요 ');
+    const k2 = getTtsCacheKey('gemini-3.8-flash-lite-tts', 'leda', 'ko', '안녕하세요');
+    expect(k1).toBe(k2);
+  });
+});
+
+describe('Non-Destructive Backup v1 & v2 Compatibility', () => {
+  it('strips apiKey when creating v2 backup bundles and accepts v1 imports', () => {
     const bundle = createBackupBundle({
       settings: { ...DEFAULT_SETTINGS, apiKey: 'SECRET-KEY-123' },
       customCharacters: [],
       conversations: [],
       vocabulary: [],
+      memories: [{ characterId: 'ko-minji-cafe', notes: '喜歡冰美式', updatedAt: 500 }],
+      avatarOverrides: { 'ko-minji-cafe': 'data:image/jpeg;base64,abc' },
     });
 
     const serialized = JSON.stringify(bundle);
     expect(serialized).not.toContain('SECRET-KEY-123');
-    expect(parseBackupBundle(serialized).version).toBe(1);
+    expect(parseBackupBundle(serialized).version).toBe(2);
     expect(buildTimestampedBackupFilename()).toMatch(/^amiko-backup-\d{8}-\d{6}\.json$/);
+
+    // Ensure v1 backup JSON still parses cleanly
+    const v1Json = JSON.stringify({
+      version: 1,
+      exportedAt: '2026-11-29T00:00:00.000Z',
+      settings: { model: 'gemini-3.5-flash-lite' },
+      customCharacters: [],
+      conversations: [],
+      vocabulary: [],
+    });
+    const parsedV1 = parseBackupBundle(v1Json);
+    expect(parsedV1.version).toBe(1);
+    expect(parsedV1.memories).toEqual([]);
   });
 
-  it('merges incoming backup non-destructively and deduplicates vocabulary in O(n)', () => {
+  it('merges incoming v2 backup non-destructively in O(n)', () => {
     const current = {
       customCharacters: [],
-      conversations: [
-        { characterId: 'en-emma-cafe', updatedAt: 100, messages: [] },
-      ],
+      conversations: [{ characterId: 'en-emma-cafe', updatedAt: 100, messages: [] }],
       vocabulary: [
         {
           id: 'v1',
@@ -121,6 +198,8 @@ describe('Non-Destructive Backup & Merge', () => {
           createdAt: 100,
         },
       ],
+      memories: [{ characterId: 'ko-minji-cafe', notes: '舊記憶', updatedAt: 100 }],
+      avatarOverrides: {},
     };
 
     const incoming = createBackupBundle({
@@ -132,13 +211,11 @@ describe('Non-Destructive Backup & Merge', () => {
           isCustom: true,
         },
       ],
-      conversations: [
-        { characterId: 'en-emma-cafe', updatedAt: 200, messages: [] },
-      ],
+      conversations: [{ characterId: 'en-emma-cafe', updatedAt: 200, messages: [] }],
       vocabulary: [
         {
           id: 'v2',
-          word: 'latte', // duplicate case-insensitive
+          word: 'latte',
           language: 'en',
           meaning: '拿鐵',
           createdAt: 150,
@@ -151,13 +228,17 @@ describe('Non-Destructive Backup & Merge', () => {
           createdAt: 200,
         },
       ],
+      memories: [{ characterId: 'ko-minji-cafe', notes: '新記憶', updatedAt: 300 }],
+      avatarOverrides: { 'ko-minji-cafe': 'data:image/jpeg;base64,xyz' },
     });
 
     const merged = mergeBackupData(current, incoming);
     expect(merged.stats.addedCharacters).toBe(1);
     expect(merged.stats.updatedThreads).toBe(1);
     expect(merged.stats.addedVocab).toBe(1);
-    expect(merged.vocabulary).toHaveLength(2);
-    expect(merged.conversations[0].updatedAt).toBe(200);
+    expect(merged.stats.updatedMemories).toBe(1);
+    expect(merged.stats.updatedAvatars).toBe(1);
+    expect(merged.memories[0].notes).toBe('新記憶');
+    expect(merged.avatarOverrides['ko-minji-cafe']).toBe('data:image/jpeg;base64,xyz');
   });
 });

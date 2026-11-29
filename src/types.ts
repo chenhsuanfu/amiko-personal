@@ -4,6 +4,10 @@ export type DifficultyLevel = 'beginner' | 'intermediate' | 'advanced';
 
 export type KoreanPoliteness = 'polite' | 'casual' | 'formal';
 
+export type TtsEngine = 'gemini' | 'browser';
+
+export type SrsRating = 'again' | 'hard' | 'good' | 'easy';
+
 export interface LanguageConfig {
   code: LanguageCode;
   label: string;
@@ -18,7 +22,9 @@ export interface CharacterProfile {
   id: string;
   name: string;
   avatarEmoji: string;
+  avatarImage?: string;
   accentColor: string;
+  voiceName?: string;
   language: LanguageCode;
   scenario: string;
   roleTitle: string;
@@ -30,6 +36,18 @@ export interface CharacterProfile {
   defaultDifficulty: DifficultyLevel;
   defaultPoliteness?: KoreanPoliteness;
   isCustom?: boolean;
+}
+
+export interface CharacterMemory {
+  characterId: string;
+  notes: string;
+  updatedAt: number;
+}
+
+export interface CharacterAvatarOverride {
+  characterId: string;
+  dataUrl: string;
+  updatedAt: number;
 }
 
 export interface CorrectionFeedback {
@@ -87,11 +105,19 @@ export interface VocabItem {
   exampleTranslation?: string;
   characterId?: string;
   createdAt: number;
+  // V2 SRS spaced repetition fields
+  intervalDays?: number;
+  easeFactor?: number;
+  repetitions?: number;
+  nextReviewAt?: number;
+  lastReviewedAt?: number;
 }
 
 export interface AppSettings {
   apiKey: string;
   model: string;
+  ttsEngine: TtsEngine;
+  ttsModel: string;
   showTranslation: boolean;
   showRomanization: boolean;
   autoSpeak: boolean;
@@ -107,6 +133,8 @@ export interface BackupBundle {
   customCharacters: CharacterProfile[];
   conversations: ConversationThread[];
   vocabulary: VocabItem[];
+  memories?: CharacterMemory[];
+  avatarOverrides?: Record<string, string>;
 }
 
 export const RECOMMENDED_MODELS = [
@@ -124,9 +152,22 @@ export const RECOMMENDED_MODELS = [
   },
 ] as const;
 
+export const RECOMMENDED_TTS_MODELS = [
+  {
+    id: 'gemini-3.8-flash-lite-tts',
+    label: 'Gemini 3.8 Flash-Lite TTS（高速省額度・推薦）',
+  },
+  {
+    id: 'gemini-3.8-flash-tts',
+    label: 'Gemini 3.8 Flash TTS（極致情感表現）',
+  },
+] as const;
+
 export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   model: 'gemini-3.5-flash-lite',
+  ttsEngine: 'gemini',
+  ttsModel: 'gemini-3.8-flash-lite-tts',
   showTranslation: true,
   showRomanization: true,
   autoSpeak: false,

@@ -1,28 +1,41 @@
 import { BookmarkPlus, Loader2, Volume2, X } from 'lucide-react';
-import type { LanguageCode, WordLookupResult } from '../types';
-import { speakText } from '../core/voice';
+import type { AppSettings, LanguageCode, WordLookupResult } from '../types';
+import { speakSmart } from '../core/speech';
 
 interface WordLookupModalProps {
   word: string;
   language: LanguageCode;
+  settings: AppSettings;
   loading: boolean;
   error: string | null;
   result: WordLookupResult | null;
   alreadySaved: boolean;
   onSave: (item: WordLookupResult) => void;
   onClose: () => void;
+  onToast: (msg: string) => void;
 }
 
 export function WordLookupModal({
   word,
   language,
+  settings,
   loading,
   error,
   result,
   alreadySaved,
   onSave,
   onClose,
+  onToast,
 }: WordLookupModalProps) {
+  const speak = (text: string) => {
+    void speakSmart({
+      text,
+      language,
+      settings,
+      onFallback: (msg) => onToast(msg),
+    });
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="bottom-sheet" onClick={(e) => e.stopPropagation()}>
@@ -31,7 +44,7 @@ export function WordLookupModal({
             <h2 style={{ margin: 0, fontSize: '1.25rem' }}>{result?.word || word}</h2>
             <button
               className="icon-btn"
-              onClick={() => speakText(result?.word || word, language)}
+              onClick={() => speak(result?.word || word)}
               title="朗讀單字"
               type="button"
             >
@@ -71,7 +84,7 @@ export function WordLookupModal({
                   <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>{result.example}</div>
                   <button
                     className="tiny-btn"
-                    onClick={() => speakText(result.example, language)}
+                    onClick={() => speak(result.example)}
                     type="button"
                   >
                     <Volume2 size={14} />
