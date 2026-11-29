@@ -161,10 +161,22 @@ export interface VideoLesson {
   language: LanguageCode;
   startRange?: string;
   endRange?: string;
+  timeOffsetSec?: number;
   sourceMode: 'youtube' | 'transcript';
   lines: TranscriptLine[];
   createdAt: number;
   updatedAt: number;
+}
+
+export interface RecommendedVideo {
+  videoId: string;
+  url: string;
+  title: string;
+  channel: string;
+  reason: string;
+  suggestedRange?: string;
+  language: LanguageCode;
+  difficulty: DifficultyLevel;
 }
 
 export interface TranslationParagraph {

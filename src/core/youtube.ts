@@ -1,4 +1,11 @@
-import type { LanguageCode, NativeLanguageCode, TranscriptLine, VideoLesson } from '../types';
+import type {
+  DifficultyLevel,
+  LanguageCode,
+  NativeLanguageCode,
+  RecommendedVideo,
+  TranscriptLine,
+  VideoLesson,
+} from '../types';
 import { getNativeLanguageOption } from '../types';
 import { getLanguageConfig } from './languages';
 
@@ -135,40 +142,40 @@ export const VIDEO_TRANSCRIPT_SCHEMA = {
   properties: {
     title: {
       type: 'string',
-      description: 'Short descriptive title for this video clip in Traditional Chinese or original language.',
+      description: 'Short descriptive title for this video clip.',
     },
     lines: {
       type: 'array',
-      description: 'Chronological sentence-by-sentence bilingual transcript.',
+      description: 'Chronological sentence-by-sentence bilingual transcript synced strictly to the audio.',
       items: {
         type: 'object',
         properties: {
-          startSec: {
-            type: 'number',
-            description: 'Start timestamp in seconds (e.g. 12.5).',
+          start: {
+            type: 'string',
+            description: 'Exact spoken start timestamp in MM:SS format (e.g. "00:12" or "02:36").',
           },
-          endSec: {
-            type: 'number',
-            description: 'End timestamp in seconds (e.g. 16.0).',
+          end: {
+            type: 'string',
+            description: 'Exact spoken end timestamp in MM:SS format (e.g. "00:16" or "02:41").',
           },
           text: {
             type: 'string',
-            description: 'Spoken sentence in the target language.',
+            description: 'Exact spoken sentence in the target language.',
           },
           translation: {
             type: 'string',
-            description: 'Natural Traditional Chinese (繁體中文) translation.',
+            description: 'Natural translation in the learner native language.',
           },
           romanization: {
             type: 'string',
-            description: 'Revised Romanization if Korean; empty string for English.',
+            description: 'Revised Romanization for Korean, Hanyu Pinyin for Chinese, empty string for English.',
           },
           note: {
             type: 'string',
-            description: 'Optional concise note on an idiom, grammar point, or slang in Traditional Chinese.',
+            description: 'Optional concise note on an idiom, grammar point, or slang.',
           },
         },
-        required: ['startSec', 'endSec', 'text', 'translation'],
+        required: ['start', 'end', 'text', 'translation'],
       },
     },
   },
@@ -186,7 +193,7 @@ export function buildYouTubeTranscriptPrompt(
   const rangeInstruction =
     startRange?.trim() || endRange?.trim()
       ? `Focus ONLY on the video segment from ${startRange?.trim() || '00:00'} to ${endRange?.trim() || 'the end'}.`
-      : 'Transcribe and translate the spoken content of this video (if longer than 5 minutes, focus on the first 4 minutes clearly).';
+      : 'Transcribe and translate the spoken content from the beginning of this video (if longer than 4 minutes, focus accurately on the first 3 minutes).';
 
   const romRule =
     language === 'ko'
@@ -200,7 +207,10 @@ export function buildYouTubeTranscriptPrompt(
     `Target spoken language: ${lang.nativeLabel} (${lang.code}).`,
     `Learner native language for translations and notes: ${native.promptName}.`,
     rangeInstruction,
-    `Break the speech into natural, study-friendly sentences (roughly 3-8 seconds per line) with accurate startSec and endSec in seconds.`,
+    `CRITICAL TIMESTAMP ACCURACY RULES:`,
+    `- Listen carefully to the ACTUAL audio track and align "start" and "end" in exact MM:SS format (e.g. "00:08", "01:24") to when the speaker actually begins and finishes each sentence.`,
+    `- Do NOT guess, do NOT invent uniform intervals, and do NOT skip ahead or drift from the real video clock.`,
+    `- Keep each line natural and study-friendly (roughly 3-8 seconds per sentence).`,
     romRule,
     `Whenever a line contains a useful idiom, phrasal verb, or grammar nuance, add a brief explanation in ${native.promptName} in "note" (otherwise leave "note" empty).`,
     `Return strictly valid JSON matching the schema.`,
@@ -364,4 +374,132 @@ export function createDemoVideoLesson(
     createdAt: now,
     updatedAt: now,
   };
+}
+
+export function buildVideoRecommendationPrompt(params: {
+  language: LanguageCode;
+  difficulty: DifficultyLevel;
+  topic?: string;
+  nativeLanguage?: NativeLanguageCode;
+}): string {
+  const lang = getLanguageConfig(params.language);
+  const native = getNativeLanguageOption(params.nativeLanguage ?? 'zh-TW');
+  const levelDesc: Record<DifficultyLevel, string> = {
+    beginner: 'beginner (CEFR A1-A2, slow clear speech, everyday basic vocabulary)',
+    intermediate: 'intermediate (CEFR B1-B2, natural vlogs, daily conversations, cafe/travel/work)',
+    advanced: 'advanced (CEFR C1, native-speed interviews, podcasts, nuanced discussions)',
+  };
+  const topicText = params.topic?.trim() ? `Topic preference: "${params.topic.trim()}".` : 'Topic: engaging daily life, vlogs, cafe, travel, or culture.';
+
+  return [
+    `Use Google Search to find 4 REAL, PUBLIC, currently available YouTube videos (youtube.com/watch?v=... or youtu.be/...) suitable for learning ${lang.nativeLabel} at ${levelDesc[params.difficulty]}.`,
+    topicText,
+    `Prefer short-to-medium videos (2 to 10 minutes) with clear spoken dialogue (not music-only videos).`,
+    `Output ONLY valid JSON (no extra commentary) in this exact format:`,
+    `{`,
+    `  "videos": [`,
+    `    {`,
+    `      "url": "https://www.youtube.com/watch?v=REAL_11_CHAR_ID",`,
+    `      "title": "Video title",`,
+    `      "channel": "Channel name",`,
+    `      "reason": "1 concise sentence in ${native.promptName} explaining why this matches the learner's level",`,
+    `      "suggestedRange": "00:00-03:00"`,
+    `    }`,
+    `  ]`,
+    `}`,
+  ].join('\n');
+}
+
+export function parseVideoRecommendationsPayload(
+  rawText: string,
+  language: LanguageCode,
+  difficulty: DifficultyLevel
+): RecommendedVideo[] {
+  const cleaned = extractJson(rawText);
+  const parsed = JSON.parse(cleaned) as {
+    videos?: Array<{
+      url?: unknown;
+      title?: unknown;
+      channel?: unknown;
+      reason?: unknown;
+      suggestedRange?: unknown;
+    }>;
+  };
+
+  if (!parsed || !Array.isArray(parsed.videos)) {
+    throw new Error('無法解析影片推薦清單');
+  }
+
+  const seen = new Set<string>();
+  const results: RecommendedVideo[] = [];
+
+  for (const item of parsed.videos) {
+    if (!item || typeof item.url !== 'string') continue;
+    const videoId = extractYouTubeVideoId(item.url);
+    if (!videoId || seen.has(videoId)) continue;
+    seen.add(videoId);
+    results.push({
+      videoId,
+      url: normalizeYouTubeUrl(videoId),
+      title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : '推薦影片',
+      channel: typeof item.channel === 'string' ? item.channel.trim() : 'YouTube',
+      reason: typeof item.reason === 'string' ? item.reason.trim() : '',
+      suggestedRange:
+        typeof item.suggestedRange === 'string' ? item.suggestedRange.trim() : '00:00-03:00',
+      language,
+      difficulty,
+    });
+  }
+
+  if (results.length === 0) {
+    throw new Error('找不到有效的 YouTube 影片連結，請換個主題再試一次');
+  }
+
+  return results;
+}
+
+export function createDemoVideoRecommendations(
+  language: LanguageCode,
+  difficulty: DifficultyLevel
+): RecommendedVideo[] {
+  if (language === 'ko') {
+    return [
+      {
+        videoId: '9hE5-98ZeCg',
+        url: 'https://www.youtube.com/watch?v=9hE5-98ZeCg',
+        title: '【離線示範】韓文日常慢速精聽範例',
+        channel: 'Amiko Demo',
+        reason: '填入 Gemini API Key 後，系統會透過 Google 搜尋即時推薦符合你程度的真實韓文 YouTube 影片。',
+        suggestedRange: '00:00-02:30',
+        language,
+        difficulty,
+      },
+    ];
+  }
+  if (language === 'zh') {
+    return [
+      {
+        videoId: '9hE5-98ZeCg',
+        url: 'https://www.youtube.com/watch?v=9hE5-98ZeCg',
+        title: '【離線示範】台灣日常中文精聽範例',
+        channel: 'Amiko Demo',
+        reason: '填入 Gemini API Key 後，系統會透過 Google 搜尋即時推薦符合你程度的真實中文 YouTube 影片。',
+        suggestedRange: '00:00-02:30',
+        language,
+        difficulty,
+      },
+    ];
+  }
+  return [
+    {
+      videoId: '9hE5-98ZeCg',
+      url: 'https://www.youtube.com/watch?v=9hE5-98ZeCg',
+      title: '【離線示範】日常英文 Vlog 精聽範例',
+      channel: 'Amiko Demo',
+      reason: '填入 Gemini API Key 後，系統會透過 Google 搜尋即時推薦符合你程度的真實英文 YouTube 影片。',
+      suggestedRange: '00:00-02:30',
+      language,
+      difficulty,
+    },
+  ];
 }

@@ -438,3 +438,65 @@ describe('V4 Native Language, Chinese Mode & Translation Memory', () => {
     expect(merged.translationCorrections[0].userCorrection).toBe('智慧代理');
   });
 });
+
+import {
+  buildVideoRecommendationPrompt,
+  createDemoVideoRecommendations,
+  parseVideoRecommendationsPayload,
+} from '../src/core/youtube';
+
+describe('V5 Video Recommendations & MM:SS Alignment', () => {
+  it('parses native MM:SS start/end strings accurately in video transcript payload', () => {
+    const raw = JSON.stringify({
+      title: 'Seoul Supermarket',
+      lines: [
+        { start: '02:36', end: '02:41', text: '빵이 많아요.', translation: '麵包很多。' },
+        { start: '00:12', end: '00:16', text: '안녕하세요.', translation: '你好。' },
+      ],
+    });
+    const parsed = parseVideoTranscriptPayload(raw);
+    expect(parsed.lines[0].startSec).toBe(12);
+    expect(parsed.lines[1].startSec).toBe(156);
+    expect(parsed.lines[1].endSec).toBe(161);
+  });
+
+  it('filters invalid URLs and deduplicates YouTube recommendations', () => {
+    const raw = JSON.stringify({
+      videos: [
+        {
+          url: 'https://youtu.be/9hE5-98ZeCg',
+          title: 'Korean Vlog 1',
+          channel: 'Seoul TV',
+          reason: '語速適中',
+          suggestedRange: '00:00-03:00',
+        },
+        {
+          url: 'https://www.youtube.com/watch?v=9hE5-98ZeCg', // duplicate
+          title: 'Duplicate',
+          channel: 'Seoul TV',
+          reason: 'dup',
+        },
+        {
+          url: 'https://example.com/not-a-youtube-video', // invalid
+          title: 'Invalid',
+          channel: 'Bad',
+          reason: 'bad',
+        },
+      ],
+    });
+
+    const recs = parseVideoRecommendationsPayload(raw, 'ko', 'intermediate');
+    expect(recs).toHaveLength(1);
+    expect(recs[0].videoId).toBe('9hE5-98ZeCg');
+    expect(recs[0].url).toBe('https://www.youtube.com/watch?v=9hE5-98ZeCg');
+
+    const prompt = buildVideoRecommendationPrompt({
+      language: 'ko',
+      difficulty: 'beginner',
+      topic: '咖啡廳',
+    });
+    expect(prompt).toContain('Google Search');
+    expect(prompt).toContain('咖啡廳');
+    expect(createDemoVideoRecommendations('zh', 'beginner')).toHaveLength(1);
+  });
+});

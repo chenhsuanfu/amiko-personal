@@ -7,6 +7,7 @@ import type {
   KoreanPoliteness,
   LanguageCode,
   NativeLanguageCode,
+  RecommendedVideo,
   TranscriptLine,
   TranslationCorrection,
   TranslationParagraph,
@@ -37,10 +38,13 @@ import {
 import {
   VIDEO_TRANSCRIPT_SCHEMA,
   buildManualTranscriptPrompt,
+  buildVideoRecommendationPrompt,
   buildYouTubeTranscriptPrompt,
+  createDemoVideoRecommendations,
   extractYouTubeVideoId,
   normalizeYouTubeUrl,
   parseSrtOrTextTranscript,
+  parseVideoRecommendationsPayload,
   parseVideoTranscriptPayload,
 } from './youtube';
 
@@ -344,8 +348,9 @@ export async function transcribeYouTubeWithGemini(params: {
     throw new Error('未設定 Gemini API Key');
   }
 
-  // YouTube video input requires v1beta on Interactions API
+  // YouTube video input requires v1beta; prefer gemini-4-hydrogen for tighter MM:SS audio alignment
   const aiBeta = new GoogleGenAI({ apiKey: params.apiKey.trim(), apiVersion: 'v1beta' });
+  const videoModel = params.model.startsWith('gemini-4-') ? params.model : 'gemini-4-hydrogen';
   const prompt = buildYouTubeTranscriptPrompt(
     params.language,
     params.startRange,
@@ -354,7 +359,7 @@ export async function transcribeYouTubeWithGemini(params: {
   );
 
   const interaction = await aiBeta.interactions.create({
-    model: params.model,
+    model: videoModel,
     input: [
       { type: 'text', text: prompt },
       { type: 'video', uri: canonicalUrl },
@@ -477,4 +482,39 @@ export async function translateTextWithMemory(params: {
 
   const parsed = parseTranslationPayload(text, paragraphs);
   return { ...parsed, usedCorrectionsCount: relevant.length };
+}
+
+export async function recommendYouTubeVideosWithGemini(params: {
+  apiKey: string;
+  model: string;
+  language: LanguageCode;
+  difficulty: DifficultyLevel;
+  topic?: string;
+  nativeLanguage?: NativeLanguageCode;
+}): Promise<RecommendedVideo[]> {
+  if (!params.apiKey.trim()) {
+    return createDemoVideoRecommendations(params.language, params.difficulty);
+  }
+
+  const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
+  const prompt = buildVideoRecommendationPrompt({
+    language: params.language,
+    difficulty: params.difficulty,
+    topic: params.topic,
+    nativeLanguage: params.nativeLanguage,
+  });
+
+  const interaction = await ai.interactions.create({
+    model: params.model,
+    input: prompt,
+    tools: [{ type: 'google_search' }],
+    store: false,
+  });
+
+  const text = interaction.output_text;
+  if (!text) {
+    throw new Error('推薦影片未收到回應，請稍後重試。');
+  }
+
+  return parseVideoRecommendationsPayload(text, params.language, params.difficulty);
 }

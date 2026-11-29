@@ -74,6 +74,7 @@ interface VideoLessonViewProps {
   settings: AppSettings;
   vocabulary: VocabItem[];
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onUpdateLesson: (lesson: VideoLesson) => void;
   onAddVocab: (item: VocabItem) => void;
   onBack: () => void;
   onToast: (msg: string) => void;
@@ -84,6 +85,7 @@ export function VideoLessonView({
   settings,
   vocabulary,
   onUpdateSettings,
+  onUpdateLesson,
   onAddVocab,
   onBack,
   onToast,
@@ -94,6 +96,7 @@ export function VideoLessonView({
 
   const [playerReady, setPlayerReady] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
+  const [offsetSec, setOffsetSec] = useState<number>(lesson.timeOffsetSec ?? 0);
   const [activeLineId, setActiveLineId] = useState<string | null>(lesson.lines[0]?.id ?? null);
   const [loopLineId, setLoopLineId] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -155,19 +158,22 @@ export function VideoLessonView({
       }
       setCurrentSec(t);
 
+      const adjStart = (l: TranscriptLine) => Math.max(0, l.startSec + offsetSec);
+      const adjEnd = (l: TranscriptLine) => Math.max(adjStart(l) + 1, l.endSec + offsetSec);
+
       if (loopLineId) {
         const loopLine = lesson.lines.find((l) => l.id === loopLineId);
-        if (loopLine && t >= loopLine.endSec) {
-          player.seekTo(loopLine.startSec, true);
+        if (loopLine && t >= adjEnd(loopLine)) {
+          player.seekTo(adjStart(loopLine), true);
           return;
         }
       }
 
       // Exact range match first; fallback to latest line whose startSec <= t so gaps never stall sync
-      let matched = lesson.lines.find((l) => t >= l.startSec && t < l.endSec);
+      let matched = lesson.lines.find((l) => t >= adjStart(l) && t < adjEnd(l));
       if (!matched) {
         for (let i = lesson.lines.length - 1; i >= 0; i -= 1) {
-          if (t >= lesson.lines[i].startSec) {
+          if (t >= adjStart(lesson.lines[i])) {
             matched = lesson.lines[i];
             break;
           }
@@ -182,16 +188,24 @@ export function VideoLessonView({
     }, 250);
 
     return () => window.clearInterval(timer);
-  }, [playerReady, lesson.lines, loopLineId, activeLineId]);
+  }, [playerReady, lesson.lines, loopLineId, activeLineId, offsetSec]);
+
+  const adjustOffset = (delta: number) => {
+    const next = delta === 0 ? 0 : offsetSec + delta;
+    setOffsetSec(next);
+    onUpdateLesson({ ...lesson, timeOffsetSec: next, updatedAt: Date.now() });
+    onToast(next === 0 ? '已重設字幕時間微調' : `字幕時間微調：${next > 0 ? `+${next}` : next} 秒`);
+  };
 
   const handleJumpToLine = (line: TranscriptLine) => {
+    const targetSec = Math.max(0, line.startSec + offsetSec);
     setActiveLineId(line.id);
-    setCurrentSec(line.startSec);
+    setCurrentSec(targetSec);
 
     const player = playerRef.current;
     if (player && typeof player.seekTo === 'function') {
       try {
-        player.seekTo(line.startSec, true);
+        player.seekTo(targetSec, true);
         player.playVideo();
         return;
       } catch {
@@ -203,7 +217,7 @@ export function VideoLessonView({
     const iframe = playerContainerRef.current?.querySelector('iframe');
     if (iframe?.contentWindow) {
       iframe.contentWindow.postMessage(
-        JSON.stringify({ event: 'command', func: 'seekTo', args: [line.startSec, true] }),
+        JSON.stringify({ event: 'command', func: 'seekTo', args: [targetSec, true] }),
         '*'
       );
       iframe.contentWindow.postMessage(
@@ -316,6 +330,30 @@ export function VideoLessonView({
 
       <div className="video-stage">
         <div className="video-aspect" ref={playerContainerRef} />
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '6px 12px',
+            background: 'var(--bg-elevated)',
+            fontSize: '0.76rem',
+            color: 'var(--text-muted)',
+          }}
+        >
+          <span>時間軸微調：{offsetSec === 0 ? '0s' : offsetSec > 0 ? `+${offsetSec}s` : `${offsetSec}s`}</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button className="tiny-btn" onClick={() => adjustOffset(-2)} type="button">
+              -2s
+            </button>
+            <button className="tiny-btn" onClick={() => adjustOffset(0)} type="button">
+              重設
+            </button>
+            <button className="tiny-btn" onClick={() => adjustOffset(2)} type="button">
+              +2s
+            </button>
+          </div>
+        </div>
       </div>
 
       <div className="scroll-content" style={{ paddingTop: 10 }}>
@@ -333,10 +371,17 @@ export function VideoLessonView({
               onClick={() => handleJumpToLine(line)}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <span className="time-pill">
+                <button
+                  className="time-pill"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleJumpToLine(line);
+                  }}
+                  type="button"
+                >
                   <Play size={10} />
-                  {formatSecondsToTimestamp(line.startSec)}
-                </span>
+                  跳轉 {formatSecondsToTimestamp(Math.max(0, line.startSec + offsetSec))}
+                </button>
 
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button

@@ -280,6 +280,11 @@ export function App() {
     saveVideoLesson(lesson).catch(() => undefined);
   };
 
+  const handleUpdateVideoLesson = (updated: VideoLesson) => {
+    setVideoLessons((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
+    saveVideoLesson(updated).catch(() => undefined);
+  };
+
   const handleDeleteVideoLesson = (id: string) => {
     if (!window.confirm('確定要刪除此影片課程？')) return;
     setVideoLessons((prev) => prev.filter((v) => v.id !== id));
@@ -447,6 +452,7 @@ export function App() {
           settings={settings}
           vocabulary={vocabulary}
           onUpdateSettings={handleUpdateSettings}
+          onUpdateLesson={handleUpdateVideoLesson}
           onAddVocab={handleAddVocab}
           onBack={() => setActiveVideoId(null)}
           onToast={showToast}

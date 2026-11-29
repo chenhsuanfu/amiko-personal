@@ -9,6 +9,7 @@ import {
   formatConversationPrompt,
 } from '../src/core/prompts.ts';
 import {
+  recommendYouTubeVideosWithGemini,
   requestRoleplayTurn,
   transcribeYouTubeWithGemini,
   translateTextWithMemory,
@@ -23,8 +24,10 @@ import {
   splitTextIntoParagraphs,
 } from '../src/core/translate.ts';
 import {
+  buildVideoRecommendationPrompt,
   buildYouTubeTranscriptPrompt,
   createDemoVideoLesson,
+  createDemoVideoRecommendations,
   extractYouTubeVideoId,
   normalizeYouTubeUrl,
 } from '../src/core/youtube.ts';
@@ -55,6 +58,7 @@ interface CliOptions {
   startRange?: string;
   endRange?: string;
   text?: string;
+  topic?: string;
   target: NativeLanguageCode;
   inputPath?: string;
   outDir?: string;
@@ -106,6 +110,8 @@ function parseArgs(argv: string[]): CliOptions {
       opts.endRange = argv[++i];
     } else if (arg === '--text' && argv[i + 1]) {
       opts.text = argv[++i];
+    } else if (arg === '--topic' && argv[i + 1]) {
+      opts.topic = argv[++i];
     } else if (arg === '--target' && argv[i + 1]) {
       opts.target = argv[++i] as NativeLanguageCode;
     } else if (arg === '--input' && argv[i + 1]) {
@@ -443,6 +449,64 @@ async function main(): Promise<void> {
       allCorrections: [],
     });
     emit(opts, { status: 'ok', mode: 'live', ...res }, `[Translate] ${res.title}\n${res.summary}`);
+    process.exit(0);
+  }
+
+  if (opts.command === 'recommend-videos') {
+    const lang: LanguageCode = opts.lang ?? 'en';
+    const promptPreview = buildVideoRecommendationPrompt({
+      language: lang,
+      difficulty: opts.difficulty,
+      topic: opts.topic,
+      nativeLanguage: opts.target,
+    });
+
+    if (opts.dryRun) {
+      const sample = createDemoVideoRecommendations(lang, opts.difficulty);
+      const result: Record<string, unknown> = {
+        status: 'ok',
+        mode: 'dry-run',
+        headless: opts.headless,
+        language: lang,
+        difficulty: opts.difficulty,
+        topic: opts.topic ?? null,
+        promptPreview,
+        recommendations: sample,
+      };
+      if (opts.outDir) {
+        result.outputFile = writeNonDestructiveOutput(opts.outDir, 'amiko-recommend-dry-run', result);
+      }
+      emit(
+        opts,
+        result,
+        `[DRY-RUN Recommend] lang=${lang}, difficulty=${opts.difficulty}, count=${sample.length}`
+      );
+      process.exit(0);
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY ?? '';
+    if (!apiKey.trim()) {
+      emit(
+        opts,
+        {
+          status: 'error',
+          code: 2,
+          message: 'GEMINI_API_KEY environment variable is not set. Use --dry-run for offline test.',
+        },
+        '錯誤：未設定 GEMINI_API_KEY（若要離線測試請加上 --dry-run）。'
+      );
+      process.exit(2);
+    }
+
+    const recs = await recommendYouTubeVideosWithGemini({
+      apiKey,
+      model: opts.model,
+      language: lang,
+      difficulty: opts.difficulty,
+      topic: opts.topic,
+      nativeLanguage: opts.target,
+    });
+    emit(opts, { status: 'ok', mode: 'live', count: recs.length, recommendations: recs }, `推薦了 ${recs.length} 支影片`);
     process.exit(0);
   }
 
