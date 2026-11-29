@@ -233,21 +233,41 @@ export async function synthesizeSpeechWithGemini(params: {
   }
 
   const langConfig = getLanguageConfig(language);
-  const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
+  const aiBeta = new GoogleGenAI({ apiKey: apiKey.trim(), apiVersion: 'v1beta' });
 
-  const interaction = await ai.interactions.create({
-    model: ttsModel,
-    input: text.trim(),
-    store: false,
-    response_modalities: ['audio'],
-    generation_config: {
-      speech_config: [{ voice: voiceName, language: langConfig.speechLang }],
-    },
-  });
+  const candidateModels = Array.from(
+    new Set([ttsModel, 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'])
+  );
 
-  const audio = interaction.output_audio;
+  let audio: { data?: string; mime_type?: string } | null = null;
+  let lastError: unknown = null;
+
+  for (const candidate of candidateModels) {
+    try {
+      const interaction = await aiBeta.interactions.create({
+        model: candidate,
+        input: text.trim(),
+        store: false,
+        response_modalities: ['audio'],
+        generation_config: {
+          speech_config: [{ voice: voiceName, language: langConfig.speechLang }],
+        },
+      });
+      if (interaction.output_audio?.data) {
+        audio = interaction.output_audio;
+        break;
+      }
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
   if (!audio?.data) {
-    throw new Error('Gemini TTS 未回傳音訊資料');
+    const rawMsg = lastError instanceof Error ? lastError.message : '';
+    if (rawMsg.includes('not found') || rawMsg.includes('404')) {
+      throw new Error('此 API Key 尚未開放 Gemini 雲端語音模型');
+    }
+    throw new Error('Gemini 雲端語音暫時無法連線');
   }
 
   const mime = (audio.mime_type || 'audio/wav').toLowerCase();

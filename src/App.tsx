@@ -307,6 +307,24 @@ export function App() {
     }
   };
 
+  const handleForceRefresh = async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map((r) => r.unregister()));
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch {
+      // Ignore cleanup errors and still reload
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('_refresh', String(Date.now()));
+    window.location.replace(url.toString());
+  };
+
   return (
     <div className="app-shell">
       {toast && <div className="toast">{toast}</div>}
@@ -360,6 +378,9 @@ export function App() {
               onUpdate={handleUpdateSettings}
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
+              onForceRefresh={() => {
+                void handleForceRefresh();
+              }}
             />
           )}
 

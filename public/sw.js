@@ -1,4 +1,4 @@
-const CACHE_NAME = 'amiko-pwa-v2';
+const CACHE_NAME = 'amiko-pwa-v2.1';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

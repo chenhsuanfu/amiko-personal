@@ -1,13 +1,16 @@
-import { Download, Eye, EyeOff, KeyRound, Settings as SettingsIcon, Sliders, Upload, Volume2 } from 'lucide-react';
+import { Download, Eye, EyeOff, KeyRound, RefreshCw, Settings as SettingsIcon, Sliders, Upload, Volume2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { AppSettings, DifficultyLevel, KoreanPoliteness, TtsEngine } from '../types';
 import { RECOMMENDED_MODELS, RECOMMENDED_TTS_MODELS } from '../types';
+
+export const APP_VERSION = 'v2.1';
 
 interface SettingsViewProps {
   settings: AppSettings;
   onUpdate: (patch: Partial<AppSettings>) => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
+  onForceRefresh: () => void;
 }
 
 export function SettingsView({
@@ -15,8 +18,10 @@ export function SettingsView({
   onUpdate,
   onExportBackup,
   onImportBackup,
+  onForceRefresh,
 }: SettingsViewProps) {
   const [showKey, setShowKey] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   return (
@@ -26,9 +31,32 @@ export function SettingsView({
           <SettingsIcon size={20} color="#38bdf8" />
           設定與備份
         </h1>
+        <span className="badge">{APP_VERSION}</span>
       </header>
 
       <div className="scroll-content">
+        <section className="card">
+          <h3>
+            <RefreshCw size={17} color="#38bdf8" />
+            App 版本更新（目前 {APP_VERSION}）
+          </h3>
+          <p className="hint" style={{ marginTop: 0, marginBottom: 12 }}>
+            若手機版畫面異常或想立即套用最新更新，點此清除 PWA 快取並重新載入（不會刪除 API Key、對話與生字本）。
+          </p>
+          <button
+            className="btn btn-secondary"
+            style={{ width: '100%' }}
+            disabled={refreshing}
+            onClick={() => {
+              setRefreshing(true);
+              onForceRefresh();
+            }}
+            type="button"
+          >
+            <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
+            {refreshing ? '正在清除快取並重新載入...' : '立即檢查並強制更新 App'}
+          </button>
+        </section>
         <section className="card">
           <h3>
             <KeyRound size={17} color="#818cf8" />
