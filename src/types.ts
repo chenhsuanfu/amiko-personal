@@ -2,6 +2,8 @@ export type LanguageCode = 'en' | 'ko' | 'zh';
 
 export type NativeLanguageCode = 'zh-TW' | 'en' | 'ko' | 'ja';
 
+export type UiLanguageCode = 'zh-TW' | 'en' | 'ko';
+
 export type DifficultyLevel = 'beginner' | 'intermediate' | 'advanced';
 
 export type KoreanPoliteness = 'polite' | 'casual' | 'formal';
@@ -209,6 +211,7 @@ export interface TranslationRecord {
 export interface AppSettings {
   apiKey: string;
   model: string;
+  uiLanguage: UiLanguageCode;
   nativeLanguage: NativeLanguageCode;
   ttsEngine: TtsEngine;
   ttsModel: string;
@@ -263,6 +266,7 @@ export const RECOMMENDED_TTS_MODELS = [
 export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   model: 'gemini-3.5-flash-lite',
+  uiLanguage: 'zh-TW',
   nativeLanguage: 'zh-TW',
   ttsEngine: 'gemini',
   ttsModel: 'gemini-3.8-flash-lite-tts',

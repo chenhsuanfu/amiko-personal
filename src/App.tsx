@@ -13,6 +13,7 @@ import type {
   VocabItem,
 } from './types';
 import { BUILTIN_CHARACTERS } from './core/characters';
+import { UI_LANGUAGE_META, nextUiLanguage, t } from './core/i18n';
 import {
   buildTimestampedBackupFilename,
   createBackupBundle,
@@ -426,6 +427,12 @@ export function App() {
     window.location.replace(url.toString());
   };
 
+  const handleToggleUiLanguage = () => {
+    const next = nextUiLanguage(settings.uiLanguage);
+    handleUpdateSettings({ uiLanguage: next });
+    showToast(`UI: ${UI_LANGUAGE_META[next].fullLabel}`);
+  };
+
   return (
     <div className="app-shell">
       {toast && <div className="toast">{toast}</div>}
@@ -461,6 +468,8 @@ export function App() {
         <>
           {tab === 'characters' && (
             <CharacterList
+              uiLanguage={settings.uiLanguage}
+              onToggleUiLanguage={handleToggleUiLanguage}
               characters={allCharacters}
               conversations={conversations}
               memories={memories}
@@ -478,6 +487,7 @@ export function App() {
             <VideoLibraryView
               lessons={videoLessons}
               settings={settings}
+              onToggleUiLanguage={handleToggleUiLanguage}
               onCreateLesson={handleCreateVideoLesson}
               onSelectLesson={(lesson) => setActiveVideoId(lesson.id)}
               onDeleteLesson={handleDeleteVideoLesson}
@@ -488,6 +498,7 @@ export function App() {
           {tab === 'translate' && (
             <TranslateView
               settings={settings}
+              onToggleUiLanguage={handleToggleUiLanguage}
               corrections={translationCorrections}
               history={translationHistory}
               onSaveCorrection={handleSaveTranslationCorrection}
@@ -503,6 +514,7 @@ export function App() {
             <VocabView
               vocabulary={vocabulary}
               settings={settings}
+              onToggleUiLanguage={handleToggleUiLanguage}
               onRateVocab={handleRateVocab}
               onDelete={handleDeleteVocab}
               onToast={showToast}
@@ -512,6 +524,7 @@ export function App() {
           {tab === 'settings' && (
             <SettingsView
               settings={settings}
+              onToggleUiLanguage={handleToggleUiLanguage}
               onUpdate={handleUpdateSettings}
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
@@ -528,7 +541,7 @@ export function App() {
               type="button"
             >
               <MessageCircle size={18} />
-              對話
+              {t(settings.uiLanguage, 'nav_chat')}
             </button>
             <button
               className={`nav-btn ${tab === 'videos' ? 'active' : ''}`}
@@ -536,7 +549,7 @@ export function App() {
               type="button"
             >
               <Youtube size={18} />
-              影片
+              {t(settings.uiLanguage, 'nav_video')}
             </button>
             <button
               className={`nav-btn ${tab === 'translate' ? 'active' : ''}`}
@@ -544,7 +557,7 @@ export function App() {
               type="button"
             >
               <Languages size={18} />
-              翻譯
+              {t(settings.uiLanguage, 'nav_translate')}
             </button>
             <button
               className={`nav-btn ${tab === 'vocab' ? 'active' : ''}`}
@@ -552,7 +565,7 @@ export function App() {
               type="button"
             >
               <BookOpen size={18} />
-              生字
+              {t(settings.uiLanguage, 'nav_vocab')}
             </button>
             <button
               className={`nav-btn ${tab === 'settings' ? 'active' : ''}`}
@@ -560,7 +573,7 @@ export function App() {
               type="button"
             >
               <Settings size={18} />
-              設定
+              {t(settings.uiLanguage, 'nav_settings')}
             </button>
           </nav>
         </>

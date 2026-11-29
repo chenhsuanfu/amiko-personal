@@ -1,14 +1,17 @@
 import { BookOpen, Layers, Search, Trash2, Volume2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { AppSettings, LanguageCode, SrsRating, VocabItem } from '../types';
+import { t } from '../core/i18n';
 import { getLanguageConfig } from '../core/languages';
 import { speakSmart } from '../core/speech';
 import { formatNextReviewLabel, getDueVocabItems } from '../core/srs';
 import { SrsReviewModal } from './SrsReviewModal';
+import { UiLangButton } from './UiLangButton';
 
 interface VocabViewProps {
   vocabulary: VocabItem[];
   settings: AppSettings;
+  onToggleUiLanguage: () => void;
   onRateVocab: (item: VocabItem, rating: SrsRating) => void;
   onDelete: (id: string) => void;
   onToast: (msg: string) => void;
@@ -17,6 +20,7 @@ interface VocabViewProps {
 export function VocabView({
   vocabulary,
   settings,
+  onToggleUiLanguage,
   onRateVocab,
   onDelete,
   onToast,
@@ -43,17 +47,21 @@ export function VocabView({
       <header className="top-header">
         <h1 className="top-title">
           <BookOpen size={20} color="#ec4899" />
-          生字本 ({vocabulary.length})
+          {t(settings.uiLanguage, 'vocab_title')} ({vocabulary.length})
         </h1>
-        <button
-          className="btn btn-primary"
-          disabled={dueItems.length === 0}
-          onClick={() => setShowReview(true)}
-          type="button"
-        >
-          <Layers size={15} />
-          複習 ({dueItems.length})
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <UiLangButton uiLanguage={settings.uiLanguage} onToggle={onToggleUiLanguage} />
+          <button
+            className="btn btn-primary"
+            style={{ padding: '7px 11px', fontSize: '0.82rem' }}
+            disabled={dueItems.length === 0}
+            onClick={() => setShowReview(true)}
+            type="button"
+          >
+            <Layers size={14} />
+            {t(settings.uiLanguage, 'vocab_review')} ({dueItems.length})
+          </button>
+        </div>
       </header>
 
       <div className="scroll-content">
@@ -66,7 +74,7 @@ export function VocabView({
           <input
             className="input"
             style={{ paddingLeft: 36 }}
-            placeholder="搜尋單字或中文意思..."
+            placeholder={t(settings.uiLanguage, 'vocab_search_placeholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />

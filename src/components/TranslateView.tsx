@@ -22,10 +22,13 @@ import type {
 } from '../types';
 import { NATIVE_LANGUAGES, getNativeLanguageOption } from '../types';
 import { translateTextWithMemory } from '../core/gemini';
+import { t } from '../core/i18n';
 import { normalizeCorrectionEntry } from '../core/translate';
+import { UiLangButton } from './UiLangButton';
 
 interface TranslateViewProps {
   settings: AppSettings;
+  onToggleUiLanguage: () => void;
   corrections: TranslationCorrection[];
   history: TranslationRecord[];
   onSaveCorrection: (item: TranslationCorrection) => void;
@@ -38,6 +41,7 @@ interface TranslateViewProps {
 
 export function TranslateView({
   settings,
+  onToggleUiLanguage,
   corrections,
   history,
   onSaveCorrection,
@@ -276,9 +280,9 @@ export function TranslateView({
       <header className="top-header">
         <h1 className="top-title">
           <Languages size={20} color="#34d399" />
-          個人翻譯與摘要
+          {t(settings.uiLanguage, 'translate_title')}
         </h1>
-        <span className="badge">記憶庫 {corrections.length}</span>
+        <UiLangButton uiLanguage={settings.uiLanguage} onToggle={onToggleUiLanguage} />
       </header>
 
       <div className="scroll-content">
@@ -288,7 +292,7 @@ export function TranslateView({
             onClick={() => setSubTab('translate')}
             type="button"
           >
-            翻譯與摘要
+            {t(settings.uiLanguage, 'translate_tab_main')}
           </button>
           <button
             className={`pill ${subTab === 'memory' ? 'active' : ''}`}
@@ -296,7 +300,7 @@ export function TranslateView({
             type="button"
           >
             <BookMarked size={13} style={{ marginRight: 4, verticalAlign: 'middle' }} />
-            修正記憶庫 ({corrections.length})
+            {t(settings.uiLanguage, 'translate_tab_memory')} ({corrections.length})
           </button>
         </div>
 

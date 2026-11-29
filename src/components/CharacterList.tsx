@@ -1,9 +1,19 @@
 import { Brain, Camera, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { CharacterMemory, CharacterProfile, ConversationThread, LanguageCode } from '../types';
+import type {
+  CharacterMemory,
+  CharacterProfile,
+  ConversationThread,
+  LanguageCode,
+  UiLanguageCode,
+} from '../types';
+import { t } from '../core/i18n';
 import { getLanguageConfig } from '../core/languages';
+import { UiLangButton } from './UiLangButton';
 
 interface CharacterListProps {
+  uiLanguage: UiLanguageCode;
+  onToggleUiLanguage: () => void;
   characters: CharacterProfile[];
   conversations: Map<string, ConversationThread>;
   memories: Map<string, CharacterMemory>;
@@ -17,6 +27,8 @@ interface CharacterListProps {
 }
 
 export function CharacterList({
+  uiLanguage,
+  onToggleUiLanguage,
   characters,
   conversations,
   memories,
@@ -44,12 +56,20 @@ export function CharacterList({
       <header className="top-header">
         <h1 className="top-title">
           <Sparkles size={20} color="#818cf8" />
-          Amiko 角色練習
+          {t(uiLanguage, 'char_title')}
         </h1>
-        <button className="btn btn-primary" onClick={onOpenCreateModal} type="button">
-          <Plus size={16} />
-          自訂角色
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <UiLangButton uiLanguage={uiLanguage} onToggle={onToggleUiLanguage} />
+          <button
+            className="btn btn-primary"
+            style={{ padding: '7px 11px', fontSize: '0.82rem' }}
+            onClick={onOpenCreateModal}
+            type="button"
+          >
+            <Plus size={15} />
+            {t(uiLanguage, 'char_custom')}
+          </button>
+        </div>
       </header>
 
       <input
@@ -71,13 +91,13 @@ export function CharacterList({
         {!hasApiKey && (
           <div className="banner">
             <div>
-              <strong>離線試玩模式</strong>
+              <strong>{t(uiLanguage, 'char_demo_title')}</strong>
               <div className="hint" style={{ color: '#cbd5e1' }}>
-                輸入 Gemini API Key 即可解鎖即時角色對話、真人語音與文法糾錯
+                {t(uiLanguage, 'char_demo_desc')}
               </div>
             </div>
             <button className="btn btn-primary" onClick={onOpenSettings} type="button">
-              去設定
+              {t(uiLanguage, 'char_go_settings')}
             </button>
           </div>
         )}
@@ -88,28 +108,28 @@ export function CharacterList({
             onClick={() => setFilter('all')}
             type="button"
           >
-            全部 ({characters.length})
+            {t(uiLanguage, 'all')} ({characters.length})
           </button>
           <button
             className={`pill ${filter === 'en' ? 'active' : ''}`}
             onClick={() => setFilter('en')}
             type="button"
           >
-            🇺🇸 英文
+            🇺🇸 {t(uiLanguage, 'lang_en')}
           </button>
           <button
             className={`pill ${filter === 'ko' ? 'active' : ''}`}
             onClick={() => setFilter('ko')}
             type="button"
           >
-            🇰🇷 韓文
+            🇰🇷 {t(uiLanguage, 'lang_ko')}
           </button>
           <button
             className={`pill ${filter === 'zh' ? 'active' : ''}`}
             onClick={() => setFilter('zh')}
             type="button"
           >
-            🇹🇼 中文
+            🇹🇼 {t(uiLanguage, 'lang_zh')}
           </button>
         </div>
 

@@ -6,13 +6,17 @@ import type {
   KoreanPoliteness,
   NativeLanguageCode,
   TtsEngine,
+  UiLanguageCode,
 } from '../types';
 import { NATIVE_LANGUAGES, RECOMMENDED_MODELS, RECOMMENDED_TTS_MODELS } from '../types';
+import { UI_LANGUAGE_META, UI_LANGUAGE_ORDER, t } from '../core/i18n';
+import { UiLangButton } from './UiLangButton';
 
-export const APP_VERSION = 'v5.2';
+export const APP_VERSION = 'v6.0';
 
 interface SettingsViewProps {
   settings: AppSettings;
+  onToggleUiLanguage: () => void;
   onUpdate: (patch: Partial<AppSettings>) => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
@@ -21,6 +25,7 @@ interface SettingsViewProps {
 
 export function SettingsView({
   settings,
+  onToggleUiLanguage,
   onUpdate,
   onExportBackup,
   onImportBackup,
@@ -35,17 +40,34 @@ export function SettingsView({
       <header className="top-header">
         <h1 className="top-title">
           <SettingsIcon size={20} color="#38bdf8" />
-          設定與備份
+          {t(settings.uiLanguage, 'settings_title')}
         </h1>
-        <span className="badge">{APP_VERSION}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <UiLangButton uiLanguage={settings.uiLanguage} onToggle={onToggleUiLanguage} />
+          <span className="badge">{APP_VERSION}</span>
+        </div>
       </header>
 
       <div className="scroll-content">
         <section className="card">
           <h3>
             <RefreshCw size={17} color="#38bdf8" />
-            App 版本更新（目前 {APP_VERSION}）
+            {t(settings.uiLanguage, 'settings_update_title')} ({APP_VERSION})
           </h3>
+          <div className="field">
+            <label>{t(settings.uiLanguage, 'settings_ui_lang')}</label>
+            <select
+              className="select"
+              value={settings.uiLanguage}
+              onChange={(e) => onUpdate({ uiLanguage: e.target.value as UiLanguageCode })}
+            >
+              {UI_LANGUAGE_ORDER.map((code) => (
+                <option key={code} value={code}>
+                  {UI_LANGUAGE_META[code].fullLabel}
+                </option>
+              ))}
+            </select>
+          </div>
           <p className="hint" style={{ marginTop: 0, marginBottom: 12 }}>
             若手機版畫面異常或想立即套用最新更新，點此清除 PWA 快取並重新載入（不會刪除 API Key、對話與生字本）。
           </p>
@@ -60,7 +82,7 @@ export function SettingsView({
             type="button"
           >
             <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
-            {refreshing ? '正在清除快取並重新載入...' : '立即檢查並強制更新 App'}
+            {refreshing ? 'Refreshing...' : t(settings.uiLanguage, 'settings_force_refresh')}
           </button>
         </section>
         <section className="card">

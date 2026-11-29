@@ -20,7 +20,9 @@ import {
   transcribeYouTubeWithGemini,
   translateTranscriptWithGemini,
 } from '../core/gemini';
+import { t } from '../core/i18n';
 import { getLanguageConfig } from '../core/languages';
+import { UiLangButton } from './UiLangButton';
 import {
   createDemoVideoLesson,
   extractYouTubeVideoId,
@@ -30,6 +32,7 @@ import {
 interface VideoLibraryViewProps {
   lessons: VideoLesson[];
   settings: AppSettings;
+  onToggleUiLanguage: () => void;
   onCreateLesson: (lesson: VideoLesson) => void;
   onSelectLesson: (lesson: VideoLesson) => void;
   onDeleteLesson: (id: string) => void;
@@ -41,6 +44,7 @@ const TOPIC_CHIPS = ['日常 Vlog', '咖啡廳與美食', '旅遊探索', '職�
 export function VideoLibraryView({
   lessons,
   settings,
+  onToggleUiLanguage,
   onCreateLesson,
   onSelectLesson,
   onDeleteLesson,
@@ -233,9 +237,9 @@ export function VideoLibraryView({
       <header className="top-header">
         <h1 className="top-title">
           <Youtube size={21} color="#f43f5e" />
-          影片逐句精聽
+          {t(settings.uiLanguage, 'video_title')}
         </h1>
-        <span className="badge">4YOU 模式</span>
+        <UiLangButton uiLanguage={settings.uiLanguage} onToggle={onToggleUiLanguage} />
       </header>
 
       <div className="scroll-content">
@@ -246,7 +250,7 @@ export function VideoLibraryView({
               onClick={() => setMode('youtube')}
               type="button"
             >
-              貼連結解析
+              {t(settings.uiLanguage, 'video_tab_link')}
             </button>
             <button
               className={`pill ${mode === 'recommend' ? 'active' : ''}`}
@@ -254,14 +258,14 @@ export function VideoLibraryView({
               type="button"
             >
               <Compass size={13} style={{ marginRight: 4, verticalAlign: 'middle' }} />
-              AI 推薦影片
+              {t(settings.uiLanguage, 'video_tab_recommend')}
             </button>
             <button
               className={`pill ${mode === 'transcript' ? 'active' : ''}`}
               onClick={() => setMode('transcript')}
               type="button"
             >
-              貼 SRT 字幕
+              {t(settings.uiLanguage, 'video_tab_srt')}
             </button>
           </div>
 

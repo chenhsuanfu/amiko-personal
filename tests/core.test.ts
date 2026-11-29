@@ -500,3 +500,21 @@ describe('V5 Video Recommendations & MM:SS Alignment', () => {
     expect(createDemoVideoRecommendations('zh', 'beginner')).toHaveLength(1);
   });
 });
+
+import { I18N_DICT, nextUiLanguage, t } from '../src/core/i18n';
+
+describe('V6 Trilingual UI i18n', () => {
+  it('cycles zh-TW -> en -> ko -> zh-TW cleanly', () => {
+    expect(nextUiLanguage('zh-TW')).toBe('en');
+    expect(nextUiLanguage('en')).toBe('ko');
+    expect(nextUiLanguage('ko')).toBe('zh-TW');
+  });
+
+  it('has 100% matching keys across zh-TW, en, and ko dictionaries', () => {
+    const zhKeys = Object.keys(I18N_DICT['zh-TW']).sort();
+    expect(Object.keys(I18N_DICT.en).sort()).toEqual(zhKeys);
+    expect(Object.keys(I18N_DICT.ko).sort()).toEqual(zhKeys);
+    expect(t('en', 'nav_chat')).toBe('Chat');
+    expect(t('ko', 'nav_translate')).toBe('번역');
+  });
+});
