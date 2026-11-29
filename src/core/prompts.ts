@@ -5,8 +5,10 @@ import type {
   DifficultyLevel,
   KoreanPoliteness,
   LanguageCode,
+  NativeLanguageCode,
   WordLookupResult,
 } from '../types';
+import { getNativeLanguageOption } from '../types';
 import { getLanguageConfig } from './languages';
 
 const DIFFICULTY_GUIDANCE: Record<DifficultyLevel, string> = {
@@ -99,20 +101,30 @@ export function buildRoleplaySystemInstruction(
   character: CharacterProfile,
   difficulty: DifficultyLevel,
   koreanPoliteness: KoreanPoliteness,
-  memoryNotes?: string
+  memoryNotes?: string,
+  nativeLanguage: NativeLanguageCode = 'zh-TW'
 ): string {
   const lang = getLanguageConfig(character.language);
-  const politenessLine =
-    character.language === 'ko'
-      ? `- Korean Speech Level: ${KOREAN_POLITENESS_GUIDANCE[koreanPoliteness]}`
-      : '- English Style: Natural everyday spoken English, highlighting idiomatic phrasing when helpful.';
+  const native = getNativeLanguageOption(nativeLanguage);
+
+  let styleLine =
+    '- English Style: Natural everyday spoken English, highlighting idiomatic phrasing when helpful.';
+  let romanizationRule = '- Leave "romanization" as an empty string.';
+
+  if (character.language === 'ko') {
+    styleLine = `- Korean Speech Level: ${KOREAN_POLITENESS_GUIDANCE[koreanPoliteness]}`;
+    romanizationRule = '- Always provide Revised Romanization of Korean in "romanization".';
+  } else if (character.language === 'zh') {
+    styleLine = '- Chinese Style: Natural everyday Traditional Chinese (台灣日常用語), clear and warm.';
+    romanizationRule = '- Always provide Hanyu Pinyin with tone marks in "romanization".';
+  }
 
   const lines = [
     `You are roleplaying as "${character.name}" (${character.roleTitle}) in an immersive language learning app called Amiko.`,
     `Scenario: ${character.scenario}`,
     `Personality: ${character.personality}`,
     `Target Language: ${lang.nativeLabel} (${lang.code})`,
-    `Learner Native Language for explanations & translations: Traditional Chinese (繁體中文).`,
+    `Learner Native Language for action, translations, and explanations: ${native.promptName}.`,
   ];
 
   if (memoryNotes && memoryNotes.trim()) {
@@ -124,10 +136,12 @@ export function buildRoleplaySystemInstruction(
 
   lines.push(
     `Rules:`,
+    `- Write "action", "translation", and "correction.explanation" strictly in ${native.promptName}.`,
     `- Stay completely in character during "action" and "dialogue".`,
     `- ${DIFFICULTY_GUIDANCE[difficulty]}`,
-    politenessLine,
-    `- Evaluate the user's latest message in "correction". If the user's sentence is already natural and accurate, set hasError to false and still provide brief encouraging praise in Traditional Chinese (and an optional naturalAlternative if useful). If there is a grammar, word choice, or politeness error, set hasError to true and provide the corrected sentence plus a concise explanation in Traditional Chinese.`,
+    styleLine,
+    romanizationRule,
+    `- Evaluate the user's latest message in "correction". If the user's sentence is already natural and accurate, set hasError to false and provide brief encouraging praise in ${native.promptName} (and an optional naturalAlternative). If there is a grammar, word choice, or politeness error, set hasError to true and provide the corrected sentence plus a concise explanation in ${native.promptName}.`,
     `- Provide 2 to 3 short, practical "suggestions" in ${lang.nativeLabel} that the learner can click to reply next.`,
     `- Always output strictly valid JSON matching the requested schema.`
   );
@@ -138,8 +152,10 @@ export function buildRoleplaySystemInstruction(
 export function buildMemorySummaryPrompt(
   character: CharacterProfile,
   existingNotes: string,
-  messages: ChatMessage[]
+  messages: ChatMessage[],
+  nativeLanguage: NativeLanguageCode = 'zh-TW'
 ): string {
+  const native = getNativeLanguageOption(nativeLanguage);
   const recent = messages.slice(-24);
   const transcript = recent
     .map((m) => `${m.role === 'user' ? 'Learner' : character.name}: ${m.text}`)
@@ -147,8 +163,8 @@ export function buildMemorySummaryPrompt(
 
   return [
     `Update the concise long-term memory notes that "${character.name}" keeps about the learner.`,
-    `Write in Traditional Chinese (繁體中文) as 3-6 concise bullet points covering: learner's background/interests/preferences mentioned, topics discussed together, and recurring language habits or goals.`,
-    `Keep it under 220 Chinese characters. Do NOT include sensitive secrets.`,
+    `Write in ${native.promptName} as 3-6 concise bullet points covering: learner's background/interests/preferences mentioned, topics discussed together, and recurring language habits or goals.`,
+    `Keep it concise (under 220 words/characters). Do NOT include sensitive secrets.`,
     existingNotes.trim() ? `Existing memory notes:\n${existingNotes.trim()}` : 'Existing memory notes: (none)',
     `Recent conversation:\n${transcript || '(no conversation yet)'}`,
     `Return only the updated bullet-point memory notes in plain text.`,
@@ -255,13 +271,22 @@ export function parseWordLookupPayload(rawText: string, fallbackWord: string): W
 export function buildWordLookupPrompt(
   word: string,
   contextSentence: string,
-  language: LanguageCode
+  language: LanguageCode,
+  nativeLanguage: NativeLanguageCode = 'zh-TW'
 ): string {
   const lang = getLanguageConfig(language);
+  const native = getNativeLanguageOption(nativeLanguage);
+  const pronGuide =
+    language === 'ko'
+      ? 'Revised Romanization'
+      : language === 'zh'
+        ? 'Hanyu Pinyin with tone marks'
+        : 'IPA';
+
   return [
-    `Explain the ${lang.nativeLabel} word "${word}" for a Traditional Chinese (繁體中文) learner.`,
+    `Explain the ${lang.nativeLabel} word "${word}" for a ${native.promptName} learner.`,
     `Context sentence: "${contextSentence}"`,
-    `Return JSON with word, meaning (繁體中文), pronunciation (${language === 'ko' ? 'Revised Romanization' : 'IPA'}), partOfSpeech (繁體中文), example (${lang.nativeLabel}), and exampleTranslation (繁體中文).`,
+    `Return JSON with word, meaning (in ${native.promptName}), pronunciation (${pronGuide}), partOfSpeech (in ${native.promptName}), example (${lang.nativeLabel}), and exampleTranslation (in ${native.promptName}).`,
   ].join('\n');
 }
 

@@ -1,4 +1,5 @@
-import type { LanguageCode, TranscriptLine, VideoLesson } from '../types';
+import type { LanguageCode, NativeLanguageCode, TranscriptLine, VideoLesson } from '../types';
+import { getNativeLanguageOption } from '../types';
 import { getLanguageConfig } from './languages';
 
 export function extractYouTubeVideoId(input: string): string | null {
@@ -177,43 +178,57 @@ export const VIDEO_TRANSCRIPT_SCHEMA = {
 export function buildYouTubeTranscriptPrompt(
   language: LanguageCode,
   startRange?: string,
-  endRange?: string
+  endRange?: string,
+  nativeLanguage: NativeLanguageCode = 'zh-TW'
 ): string {
   const lang = getLanguageConfig(language);
+  const native = getNativeLanguageOption(nativeLanguage);
   const rangeInstruction =
     startRange?.trim() || endRange?.trim()
       ? `Focus ONLY on the video segment from ${startRange?.trim() || '00:00'} to ${endRange?.trim() || 'the end'}.`
       : 'Transcribe and translate the spoken content of this video (if longer than 5 minutes, focus on the first 4 minutes clearly).';
 
+  const romRule =
+    language === 'ko'
+      ? `For every line, include Revised Romanization in "romanization".`
+      : language === 'zh'
+        ? `For every line, include Hanyu Pinyin with tone marks in "romanization".`
+        : `Leave "romanization" as an empty string for English.`;
+
   return [
     `You are a bilingual language tutor creating a 4YOU-style line-by-line interactive video lesson.`,
     `Target spoken language: ${lang.nativeLabel} (${lang.code}).`,
-    `Learner native language: Traditional Chinese (繁體中文).`,
+    `Learner native language for translations and notes: ${native.promptName}.`,
     rangeInstruction,
     `Break the speech into natural, study-friendly sentences (roughly 3-8 seconds per line) with accurate startSec and endSec in seconds.`,
-    language === 'ko'
-      ? `For every line, include Revised Romanization in "romanization".`
-      : `Leave "romanization" as an empty string for English.`,
-    `Whenever a line contains a useful idiom, phrasal verb, or grammar nuance, add a brief Traditional Chinese explanation in "note" (otherwise leave "note" empty).`,
+    romRule,
+    `Whenever a line contains a useful idiom, phrasal verb, or grammar nuance, add a brief explanation in ${native.promptName} in "note" (otherwise leave "note" empty).`,
     `Return strictly valid JSON matching the schema.`,
   ].join('\n');
 }
 
 export function buildManualTranscriptPrompt(
   language: LanguageCode,
-  segments: RawSubtitleSegment[]
+  segments: RawSubtitleSegment[],
+  nativeLanguage: NativeLanguageCode = 'zh-TW'
 ): string {
   const lang = getLanguageConfig(language);
+  const native = getNativeLanguageOption(nativeLanguage);
   const limited = segments.slice(0, 120);
   const serialized = limited
     .map((s) => `[${s.startSec} -> ${s.endSec}] ${s.text}`)
     .join('\n');
 
+  const romRule =
+    language === 'ko'
+      ? 'Korean Revised Romanization in "romanization", '
+      : language === 'zh'
+        ? 'Hanyu Pinyin with tone marks in "romanization", '
+        : 'empty "romanization", ';
+
   return [
-    `You are a bilingual language tutor translating a ${lang.nativeLabel} transcript line by line for a Traditional Chinese (繁體中文) learner.`,
-    `Preserve each line's startSec, endSec, and original text. Add natural Traditional Chinese "translation", ${
-      language === 'ko' ? 'Korean Revised Romanization in "romanization", ' : 'empty "romanization", '
-    }and brief "note" when a useful idiom or grammar point appears.`,
+    `You are a bilingual language tutor translating a ${lang.nativeLabel} transcript line by line for a ${native.promptName} learner.`,
+    `Preserve each line's startSec, endSec, and original text. Add natural ${native.promptName} "translation", ${romRule}and brief "note" in ${native.promptName} when a useful idiom or grammar point appears.`,
     `Return strictly valid JSON matching the schema.`,
     `\nTranscript:\n${serialized}`,
   ].join('\n');

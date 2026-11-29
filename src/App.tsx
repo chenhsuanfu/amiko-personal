@@ -1,4 +1,4 @@
-import { BookOpen, MessageCircle, Settings, Youtube } from 'lucide-react';
+import { BookOpen, Languages, MessageCircle, Settings, Youtube } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   AppSettings,
@@ -7,6 +7,8 @@ import type {
   ChatMessage,
   ConversationThread,
   SrsRating,
+  TranslationCorrection,
+  TranslationRecord,
   VideoLesson,
   VocabItem,
 } from './types';
@@ -22,15 +24,19 @@ import { rateVocabItem } from './core/srs';
 import {
   deleteConversation,
   deleteCustomCharacter,
+  deleteTranslationCorrection,
+  deleteTranslationRecord,
   deleteVideoLesson,
   deleteVocabItem,
   loadAllAvatarOverrides,
   loadAllConversations,
   loadAllMemories,
+  loadAllTranslationCorrections,
   loadAllVideoLessons,
   loadAllVocabulary,
   loadCustomCharacters,
   loadSettings,
+  loadTranslationHistory,
   saveAvatarOverride,
   saveAvatarOverridesBatch,
   saveCharacterMemory,
@@ -40,6 +46,10 @@ import {
   saveCustomCharactersBatch,
   saveMemoriesBatch,
   saveSettings,
+  saveTranslationCorrection,
+  saveTranslationCorrectionsBatch,
+  saveTranslationHistoryBatch,
+  saveTranslationRecord,
   saveVideoLesson,
   saveVideoLessonsBatch,
   saveVocabBatch,
@@ -49,11 +59,12 @@ import { CharacterList } from './components/CharacterList';
 import { ChatView } from './components/ChatView';
 import { CustomCharacterModal } from './components/CustomCharacterModal';
 import { SettingsView } from './components/SettingsView';
+import { TranslateView } from './components/TranslateView';
 import { VideoLessonView } from './components/VideoLessonView';
 import { VideoLibraryView } from './components/VideoLibraryView';
 import { VocabView } from './components/VocabView';
 
-type Tab = 'characters' | 'videos' | 'vocab' | 'settings';
+type Tab = 'characters' | 'videos' | 'translate' | 'vocab' | 'settings';
 
 function createInitialMessages(char: CharacterProfile): ChatMessage[] {
   return [
@@ -68,7 +79,9 @@ function createInitialMessages(char: CharacterProfile): ChatMessage[] {
       suggestions:
         char.language === 'ko'
           ? ['안녕하세요! 반가워요.', '오늘 추천해 주실 게 있나요?', '천천히 이야기해 주세요.']
-          : ['Hey! Nice to meet you.', 'What would you recommend today?', "I'm excited to chat with you!"],
+          : char.language === 'zh'
+            ? ['你好！很高興認識你。', '請問今天有什麼推薦的嗎？', '可以說慢一點嗎？']
+            : ['Hey! Nice to meet you.', 'What would you recommend today?', "I'm excited to chat with you!"],
     },
   ];
 }
@@ -82,6 +95,8 @@ export function App() {
   const [memories, setMemories] = useState<Map<string, CharacterMemory>>(new Map());
   const [avatarOverrides, setAvatarOverrides] = useState<Record<string, string>>({});
   const [videoLessons, setVideoLessons] = useState<VideoLesson[]>([]);
+  const [translationCorrections, setTranslationCorrections] = useState<TranslationCorrection[]>([]);
+  const [translationHistory, setTranslationHistory] = useState<TranslationRecord[]>([]);
   const [activeCharacterId, setActiveCharacterId] = useState<string | null>(null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -103,8 +118,10 @@ export function App() {
       loadAllMemories(),
       loadAllAvatarOverrides(),
       loadAllVideoLessons(),
+      loadAllTranslationCorrections(),
+      loadTranslationHistory(),
     ])
-      .then(([chars, threads, vocab, mems, avatars, videos]) => {
+      .then(([chars, threads, vocab, mems, avatars, videos, corrs, trHistory]) => {
         if (!mounted) return;
         setCustomCharacters(chars);
         const threadMap = new Map<string, ConversationThread>();
@@ -121,6 +138,8 @@ export function App() {
         setAvatarOverrides(avatarRecord);
 
         setVideoLessons(videos);
+        setTranslationCorrections(corrs);
+        setTranslationHistory(trHistory);
       })
       .catch(() => undefined);
     return () => {
@@ -268,6 +287,42 @@ export function App() {
     showToast('已刪除影片課程');
   };
 
+  const handleSaveTranslationCorrection = (item: TranslationCorrection) => {
+    setTranslationCorrections((prev) => {
+      const rest = prev.filter((c) => c.id !== item.id);
+      return [item, ...rest];
+    });
+    saveTranslationCorrection(item).catch(() => undefined);
+  };
+
+  const handleImportTranslationCorrections = (items: TranslationCorrection[]) => {
+    setTranslationCorrections((prev) => {
+      const map = new Map<string, TranslationCorrection>();
+      for (const c of prev) map.set(c.id, c);
+      for (const c of items) map.set(c.id, c);
+      return Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+    });
+    saveTranslationCorrectionsBatch(items).catch(() => undefined);
+  };
+
+  const handleDeleteTranslationCorrection = (id: string) => {
+    setTranslationCorrections((prev) => prev.filter((c) => c.id !== id));
+    deleteTranslationCorrection(id).catch(() => undefined);
+  };
+
+  const handleSaveTranslationRecord = (record: TranslationRecord) => {
+    setTranslationHistory((prev) => {
+      const rest = prev.filter((r) => r.id !== record.id);
+      return [record, ...rest].slice(0, 30);
+    });
+    saveTranslationRecord(record).catch(() => undefined);
+  };
+
+  const handleDeleteTranslationRecord = (id: string) => {
+    setTranslationHistory((prev) => prev.filter((r) => r.id !== id));
+    deleteTranslationRecord(id).catch(() => undefined);
+  };
+
   const handleExportBackup = () => {
     const bundle = createBackupBundle({
       settings,
@@ -277,6 +332,8 @@ export function App() {
       memories: Array.from(memories.values()),
       avatarOverrides,
       videoLessons,
+      translationCorrections,
+      translationHistory,
     });
     const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -285,7 +342,7 @@ export function App() {
     a.download = buildTimestampedBackupFilename();
     a.click();
     URL.revokeObjectURL(url);
-    showToast('已匯出 JSON 備份檔（v3）');
+    showToast('已匯出 JSON 備份檔（v4）');
   };
 
   const handleImportBackup = async (file: File) => {
@@ -300,6 +357,8 @@ export function App() {
           memories: Array.from(memories.values()),
           avatarOverrides,
           videoLessons,
+          translationCorrections,
+          translationHistory,
         },
         incoming
       );
@@ -315,6 +374,8 @@ export function App() {
       setMemories(nextMemMap);
       setAvatarOverrides(merged.avatarOverrides);
       setVideoLessons(merged.videoLessons);
+      setTranslationCorrections(merged.translationCorrections);
+      setTranslationHistory(merged.translationHistory);
       handleUpdateSettings(incoming.settings);
 
       await Promise.all([
@@ -330,10 +391,12 @@ export function App() {
           }))
         ),
         saveVideoLessonsBatch(merged.videoLessons),
+        saveTranslationCorrectionsBatch(merged.translationCorrections),
+        saveTranslationHistoryBatch(merged.translationHistory),
       ]);
 
       showToast(
-        `匯入完成：+${merged.stats.addedCharacters} 角色、+${merged.stats.addedVocab} 生字、+${merged.stats.addedVideos} 影片`
+        `匯入完成：+${merged.stats.addedVocab} 生字、+${merged.stats.addedVideos} 影片、+${merged.stats.addedCorrections} 翻譯修正`
       );
     } catch (err) {
       showToast(err instanceof Error ? `匯入失敗：${err.message}` : '匯入備份檔失敗');
@@ -416,6 +479,20 @@ export function App() {
             />
           )}
 
+          {tab === 'translate' && (
+            <TranslateView
+              settings={settings}
+              corrections={translationCorrections}
+              history={translationHistory}
+              onSaveCorrection={handleSaveTranslationCorrection}
+              onImportCorrections={handleImportTranslationCorrections}
+              onDeleteCorrection={handleDeleteTranslationCorrection}
+              onSaveRecord={handleSaveTranslationRecord}
+              onDeleteRecord={handleDeleteTranslationRecord}
+              onToast={showToast}
+            />
+          )}
+
           {tab === 'vocab' && (
             <VocabView
               vocabulary={vocabulary}
@@ -444,31 +521,39 @@ export function App() {
               onClick={() => setTab('characters')}
               type="button"
             >
-              <MessageCircle size={19} />
-              角色對話
+              <MessageCircle size={18} />
+              對話
             </button>
             <button
               className={`nav-btn ${tab === 'videos' ? 'active' : ''}`}
               onClick={() => setTab('videos')}
               type="button"
             >
-              <Youtube size={19} />
-              影片學習
+              <Youtube size={18} />
+              影片
+            </button>
+            <button
+              className={`nav-btn ${tab === 'translate' ? 'active' : ''}`}
+              onClick={() => setTab('translate')}
+              type="button"
+            >
+              <Languages size={18} />
+              翻譯
             </button>
             <button
               className={`nav-btn ${tab === 'vocab' ? 'active' : ''}`}
               onClick={() => setTab('vocab')}
               type="button"
             >
-              <BookOpen size={19} />
-              生字本
+              <BookOpen size={18} />
+              生字
             </button>
             <button
               className={`nav-btn ${tab === 'settings' ? 'active' : ''}`}
               onClick={() => setTab('settings')}
               type="button"
             >
-              <Settings size={19} />
+              <Settings size={18} />
               設定
             </button>
           </nav>

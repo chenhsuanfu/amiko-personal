@@ -168,7 +168,7 @@ describe('Non-Destructive Backup v1 & v2 Compatibility', () => {
 
     const serialized = JSON.stringify(bundle);
     expect(serialized).not.toContain('SECRET-KEY-123');
-    expect(parseBackupBundle(serialized).version).toBe(3);
+    expect(parseBackupBundle(serialized).version).toBe(4);
     expect(buildTimestampedBackupFilename()).toMatch(/^amiko-backup-\d{8}-\d{6}\.json$/);
 
     // Ensure v1 backup JSON still parses cleanly
@@ -310,7 +310,7 @@ Welcome back.`;
       vocabulary: [],
       videoLessons: [demo],
     });
-    expect(bundle.version).toBe(3);
+    expect(bundle.version).toBe(4);
 
     const parsed = parseBackupBundle(JSON.stringify(bundle));
     const merged = mergeBackupData(
@@ -319,5 +319,122 @@ Welcome back.`;
     );
     expect(merged.stats.addedVideos).toBe(1);
     expect(merged.videoLessons).toHaveLength(1);
+  });
+});
+
+import { normalizeVoiceName } from '../src/core/gemini';
+import {
+  buildPersonalizedTranslationPrompt,
+  normalizeCorrectionEntry,
+  parseTranslationPayload,
+  selectRelevantCorrections,
+  splitTextIntoParagraphs,
+} from '../src/core/translate';
+
+describe('V4 Native Language, Chinese Mode & Translation Memory', () => {
+  it('supports Chinese learning mode with Pinyin flag and tokenization', () => {
+    const zhConfig = getLanguageConfig('zh');
+    expect(zhConfig.supportsRomanization).toBe(true);
+    expect(zhConfig.speechLang).toBe('zh-TW');
+
+    const tokens = tokenizeDialogue('黑糖珍珠鮮奶很好喝！');
+    expect(tokens.some((t) => t.isWord)).toBe(true);
+    expect(tokens.map((t) => t.text).join('')).toBe('黑糖珍珠鮮奶很好喝！');
+  });
+
+  it('switches nativeLanguage in roleplay prompt and normalizes voice names', () => {
+    const zhChar = BUILTIN_CHARACTERS.find((c) => c.language === 'zh')!;
+    const promptEn = buildRoleplaySystemInstruction(zhChar, 'beginner', 'polite', '', 'en');
+    const promptJa = buildRoleplaySystemInstruction(zhChar, 'beginner', 'polite', '', 'ja');
+
+    expect(promptEn).toContain('English');
+    expect(promptEn).toContain('Hanyu Pinyin');
+    expect(promptJa).toContain('Japanese (日本語)');
+    expect(normalizeVoiceName('aoede', 'en')).toBe('Aoede');
+    expect(normalizeVoiceName('PUCK', 'en')).toBe('Puck');
+  });
+
+  it('retrieves relevant personal translation corrections and builds personalized prompts', () => {
+    const c1 = normalizeCorrectionEntry(
+      {
+        sourceText: 'Prompt engineering',
+        aiTranslation: '提示工程',
+        userCorrection: '提示詞工程',
+        targetLanguage: 'zh-TW',
+      },
+      100
+    );
+    const c2 = normalizeCorrectionEntry(
+      {
+        sourceText: 'Weather forecast',
+        aiTranslation: '氣象預報',
+        userCorrection: '天氣預報',
+        targetLanguage: 'zh-TW',
+      },
+      200
+    );
+    const cOtherLang = normalizeCorrectionEntry(
+      {
+        sourceText: 'Prompt engineering',
+        aiTranslation: 'Prompt',
+        userCorrection: 'プロンプト',
+        targetLanguage: 'ja',
+      },
+      300
+    );
+
+    const picked = selectRelevantCorrections(
+      'Good prompt engineering improves results.',
+      'zh-TW',
+      [c1, c2, cOtherLang],
+      1
+    );
+    expect(picked).toHaveLength(1);
+    expect(picked[0].userCorrection).toBe('提示詞工程');
+
+    const paras = splitTextIntoParagraphs('First paragraph.\n\nSecond paragraph.');
+    expect(paras).toEqual(['First paragraph.', 'Second paragraph.']);
+
+    const prompt = buildPersonalizedTranslationPrompt({
+      paragraphs: paras,
+      targetLanguage: 'zh-TW',
+      relevantCorrections: picked,
+    });
+    expect(prompt).toContain('提示詞工程');
+
+    const parsed = parseTranslationPayload(
+      '{"title":"Demo","paragraphs":[{"source":"First","translated":"第一段"}],"summary":"• 重點"}',
+      ['First']
+    );
+    expect(parsed.paragraphs[0].translated).toBe('第一段');
+    expect(parsed.summary).toBe('• 重點');
+  });
+
+  it('merges v4 translation corrections non-destructively in backup', () => {
+    const corr = normalizeCorrectionEntry({
+      sourceText: 'Agent',
+      aiTranslation: '代理人',
+      userCorrection: '智慧代理',
+      targetLanguage: 'zh-TW',
+    });
+    const bundle = createBackupBundle({
+      settings: DEFAULT_SETTINGS,
+      customCharacters: [],
+      conversations: [],
+      vocabulary: [],
+      translationCorrections: [corr],
+    });
+    const parsed = parseBackupBundle(JSON.stringify(bundle));
+    const merged = mergeBackupData(
+      {
+        customCharacters: [],
+        conversations: [],
+        vocabulary: [],
+        translationCorrections: [],
+      },
+      parsed
+    );
+    expect(merged.stats.addedCorrections).toBe(1);
+    expect(merged.translationCorrections[0].userCorrection).toBe('智慧代理');
   });
 });

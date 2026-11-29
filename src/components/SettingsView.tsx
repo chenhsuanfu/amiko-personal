@@ -1,9 +1,15 @@
 import { Download, Eye, EyeOff, KeyRound, RefreshCw, Settings as SettingsIcon, Sliders, Upload, Volume2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { AppSettings, DifficultyLevel, KoreanPoliteness, TtsEngine } from '../types';
-import { RECOMMENDED_MODELS, RECOMMENDED_TTS_MODELS } from '../types';
+import type {
+  AppSettings,
+  DifficultyLevel,
+  KoreanPoliteness,
+  NativeLanguageCode,
+  TtsEngine,
+} from '../types';
+import { NATIVE_LANGUAGES, RECOMMENDED_MODELS, RECOMMENDED_TTS_MODELS } from '../types';
 
-export const APP_VERSION = 'v3.0';
+export const APP_VERSION = 'v4.0';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -167,8 +173,23 @@ export function SettingsView({
         <section className="card">
           <h3>
             <Sliders size={17} color="#10b981" />
-            學習偏好
+            母語與學習偏好
           </h3>
+
+          <div className="field">
+            <label>我的母語（AI 翻譯、糾錯與解說語言）</label>
+            <select
+              className="select"
+              value={settings.nativeLanguage}
+              onChange={(e) => onUpdate({ nativeLanguage: e.target.value as NativeLanguageCode })}
+            >
+              {NATIVE_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.flag} {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div className="field">
             <label>對話難度</label>
@@ -206,7 +227,7 @@ export function SettingsView({
           </div>
 
           <div className="toggle-row">
-            <span>韓文顯示羅馬拼音</span>
+            <span>顯示拼音（韓文羅馬拼音／中文漢語拼音）</span>
             <input
               type="checkbox"
               checked={settings.showRomanization}

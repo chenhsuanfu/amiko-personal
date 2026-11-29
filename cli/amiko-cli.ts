@@ -8,9 +8,20 @@ import {
   createDemoReply,
   formatConversationPrompt,
 } from '../src/core/prompts.ts';
-import { requestRoleplayTurn, transcribeYouTubeWithGemini } from '../src/core/gemini.ts';
+import {
+  requestRoleplayTurn,
+  transcribeYouTubeWithGemini,
+  translateTextWithMemory,
+} from '../src/core/gemini.ts';
 import { parseBackupBundle } from '../src/core/backup.ts';
 import { formatNextReviewLabel, rateVocabItem } from '../src/core/srs.ts';
+import {
+  buildPersonalizedTranslationPrompt,
+  createDemoTranslationResult,
+  normalizeCorrectionEntry,
+  selectRelevantCorrections,
+  splitTextIntoParagraphs,
+} from '../src/core/translate.ts';
 import {
   buildYouTubeTranscriptPrompt,
   createDemoVideoLesson,
@@ -21,6 +32,7 @@ import type {
   DifficultyLevel,
   KoreanPoliteness,
   LanguageCode,
+  NativeLanguageCode,
   SrsRating,
   VocabItem,
 } from '../src/types.ts';
@@ -42,6 +54,8 @@ interface CliOptions {
   url?: string;
   startRange?: string;
   endRange?: string;
+  text?: string;
+  target: NativeLanguageCode;
   inputPath?: string;
   outDir?: string;
 }
@@ -56,6 +70,7 @@ function parseArgs(argv: string[]): CliOptions {
     politeness: DEFAULT_SETTINGS.koreanPoliteness,
     model: DEFAULT_SETTINGS.model,
     rating: 'good',
+    target: 'zh-TW',
   };
 
   const positional: string[] = [];
@@ -89,6 +104,10 @@ function parseArgs(argv: string[]): CliOptions {
       opts.startRange = argv[++i];
     } else if (arg === '--end' && argv[i + 1]) {
       opts.endRange = argv[++i];
+    } else if (arg === '--text' && argv[i + 1]) {
+      opts.text = argv[++i];
+    } else if (arg === '--target' && argv[i + 1]) {
+      opts.target = argv[++i] as NativeLanguageCode;
     } else if (arg === '--input' && argv[i + 1]) {
       opts.inputPath = argv[++i];
     } else if (arg === '--out-dir' && argv[i + 1]) {
@@ -349,6 +368,81 @@ async function main(): Promise<void> {
       result.outputFile = writeNonDestructiveOutput(opts.outDir, 'amiko-youtube', result);
     }
     emit(opts, result, `[YouTube] ${parsed.title} (${parsed.lines.length} 句)`);
+    process.exit(0);
+  }
+
+  if (opts.command === 'translate-text') {
+    const raw = opts.text?.trim();
+    if (!raw) {
+      emit(
+        opts,
+        { status: 'error', code: 2, message: 'Missing required --text "<content>" argument' },
+        '錯誤：請提供 --text "<要翻譯的文字>"'
+      );
+      process.exit(2);
+    }
+
+    const paragraphs = splitTextIntoParagraphs(raw);
+    const sampleCorrections = [
+      normalizeCorrectionEntry({
+        sourceText: 'Prompt',
+        aiTranslation: '提示',
+        userCorrection: '提示詞',
+        targetLanguage: opts.target,
+      }),
+    ];
+    const relevant = selectRelevantCorrections(raw, opts.target, sampleCorrections);
+
+    if (opts.dryRun) {
+      const promptPreview = buildPersonalizedTranslationPrompt({
+        paragraphs,
+        targetLanguage: opts.target,
+        relevantCorrections: relevant,
+      });
+      const sample = createDemoTranslationResult(paragraphs, opts.target, relevant.length);
+      const result: Record<string, unknown> = {
+        status: 'ok',
+        mode: 'dry-run',
+        headless: opts.headless,
+        targetLanguage: opts.target,
+        paragraphCount: paragraphs.length,
+        usedCorrectionsCount: relevant.length,
+        promptPreview,
+        sample,
+      };
+      if (opts.outDir) {
+        result.outputFile = writeNonDestructiveOutput(opts.outDir, 'amiko-translate-dry-run', result);
+      }
+      emit(
+        opts,
+        result,
+        `[DRY-RUN Translate] target=${opts.target}, paragraphs=${paragraphs.length}, corrections=${relevant.length}`
+      );
+      process.exit(0);
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY ?? '';
+    if (!apiKey.trim()) {
+      emit(
+        opts,
+        {
+          status: 'error',
+          code: 2,
+          message: 'GEMINI_API_KEY environment variable is not set. Use --dry-run for offline test.',
+        },
+        '錯誤：未設定 GEMINI_API_KEY（若要離線測試請加上 --dry-run）。'
+      );
+      process.exit(2);
+    }
+
+    const res = await translateTextWithMemory({
+      apiKey,
+      model: opts.model,
+      rawText: raw,
+      targetLanguage: opts.target,
+      allCorrections: [],
+    });
+    emit(opts, { status: 'ok', mode: 'live', ...res }, `[Translate] ${res.title}\n${res.summary}`);
     process.exit(0);
   }
 

@@ -96,11 +96,36 @@ export async function playAudioDataUrl(
  * - Calls resume() in case iOS Safari suspended the speech queue
  * - Retains activeUtterance to prevent premature GC
  */
+function pickConsistentBrowserVoice(
+  voices: SpeechSynthesisVoice[],
+  language: LanguageCode,
+  speechLang: string,
+  voiceSeed?: string
+): SpeechSynthesisVoice | undefined {
+  const exact = voices.filter((v) => v.lang.toLowerCase() === speechLang.toLowerCase());
+  const pool =
+    exact.length > 0
+      ? exact
+      : voices.filter((v) => v.lang.toLowerCase().startsWith(language.toLowerCase()));
+  if (pool.length === 0) return undefined;
+
+  // Sort deterministically by voiceURI so order never shifts between calls
+  const sorted = [...pool].sort((a, b) => a.voiceURI.localeCompare(b.voiceURI));
+  if (!voiceSeed) return sorted[0];
+
+  let hash = 0;
+  for (let i = 0; i < voiceSeed.length; i += 1) {
+    hash = (hash * 31 + voiceSeed.charCodeAt(i)) >>> 0;
+  }
+  return sorted[hash % sorted.length];
+}
+
 export function speakWithBrowserTts(
   text: string,
   language: LanguageCode,
   rate = 0.95,
-  onEnd?: () => void
+  onEnd?: () => void,
+  voiceSeed?: string
 ): boolean {
   if (!isTtsSupported() || !text.trim()) return false;
 
@@ -115,9 +140,12 @@ export function speakWithBrowserTts(
 
       const voices = synth.getVoices();
       if (voices.length > 0) {
-        const preferredVoice =
-          voices.find((v) => v.lang.toLowerCase() === langConfig.speechLang.toLowerCase()) ??
-          voices.find((v) => v.lang.toLowerCase().startsWith(language.toLowerCase()));
+        const preferredVoice = pickConsistentBrowserVoice(
+          voices,
+          language,
+          langConfig.speechLang,
+          voiceSeed
+        );
         if (preferredVoice) {
           utterance.voice = preferredVoice;
         }

@@ -7,6 +7,7 @@ export const LANGUAGES: Record<LanguageCode, LanguageConfig> = {
     nativeLabel: 'English',
     speechLang: 'en-US',
     supportsRomanization: false,
+    romanizationLabel: '',
     supportsPoliteness: false,
     flag: '🇺🇸',
   },
@@ -16,8 +17,19 @@ export const LANGUAGES: Record<LanguageCode, LanguageConfig> = {
     nativeLabel: '한국어',
     speechLang: 'ko-KR',
     supportsRomanization: true,
+    romanizationLabel: '羅馬拼音',
     supportsPoliteness: true,
     flag: '🇰🇷',
+  },
+  zh: {
+    code: 'zh',
+    label: '中文',
+    nativeLabel: '繁體中文',
+    speechLang: 'zh-TW',
+    supportsRomanization: true,
+    romanizationLabel: '漢語拼音',
+    supportsPoliteness: false,
+    flag: '🇹🇼',
   },
 };
 
@@ -34,11 +46,11 @@ export interface TextToken {
 }
 
 /**
- * Splits a dialogue line into clickable word tokens and non-word punctuation/spaces
- * while preserving original spacing for both English and Korean.
+ * Splits a dialogue line into clickable word tokens for English, Korean, and Chinese
+ * while preserving original spacing and punctuation.
  */
 export function tokenizeDialogue(text: string): TextToken[] {
-  const regex = /([A-Za-z]+(?:['’-][A-Za-z]+)*|[\uAC00-\uD7A3]+)/g;
+  const regex = /([A-Za-z]+(?:['’-][A-Za-z]+)*|[\uAC00-\uD7A3]+|[\u4E00-\u9FFF]{1,2})/g;
   const tokens: TextToken[] = [];
   let lastIndex = 0;
 

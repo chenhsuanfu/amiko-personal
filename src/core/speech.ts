@@ -41,7 +41,7 @@ export async function speakSmart(options: SmartSpeakOptions): Promise<boolean> {
     }
   }
 
-  const browserOk = speakWithBrowserTts(text, language, settings.speechRate, onEnd);
+  const browserOk = speakWithBrowserTts(text, language, settings.speechRate, onEnd, voiceName);
   if (!browserOk) {
     onEnd?.();
   }

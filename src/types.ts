@@ -1,4 +1,6 @@
-export type LanguageCode = 'en' | 'ko';
+export type LanguageCode = 'en' | 'ko' | 'zh';
+
+export type NativeLanguageCode = 'zh-TW' | 'en' | 'ko' | 'ja';
 
 export type DifficultyLevel = 'beginner' | 'intermediate' | 'advanced';
 
@@ -14,8 +16,36 @@ export interface LanguageConfig {
   nativeLabel: string;
   speechLang: string;
   supportsRomanization: boolean;
+  romanizationLabel: string;
   supportsPoliteness: boolean;
   flag: string;
+}
+
+export interface NativeLanguageOption {
+  code: NativeLanguageCode;
+  label: string;
+  promptName: string;
+  flag: string;
+}
+
+export const NATIVE_LANGUAGES: NativeLanguageOption[] = [
+  { code: 'zh-TW', label: '繁體中文', promptName: 'Traditional Chinese (繁體中文)', flag: '🇹🇼' },
+  { code: 'en', label: 'English', promptName: 'English', flag: '🇺🇸' },
+  { code: 'ko', label: '한국어', promptName: 'Korean (한국어)', flag: '🇰🇷' },
+  { code: 'ja', label: '日本語', promptName: 'Japanese (日本語)', flag: '🇯🇵' },
+];
+
+export const GEMINI_VOICE_OPTIONS = [
+  { id: 'Aoede', label: 'Aoede（明亮女聲）' },
+  { id: 'Kore', label: 'Kore（知性女聲）' },
+  { id: 'Leda', label: 'Leda（溫柔女聲）' },
+  { id: 'Zephyr', label: 'Zephyr（活潑中性）' },
+  { id: 'Puck', label: 'Puck（親切男聲）' },
+  { id: 'Fenrir', label: 'Fenrir（沉穩男聲）' },
+] as const;
+
+export function getNativeLanguageOption(code: NativeLanguageCode): NativeLanguageOption {
+  return NATIVE_LANGUAGES.find((n) => n.code === code) ?? NATIVE_LANGUAGES[0];
 }
 
 export interface CharacterProfile {
@@ -137,9 +167,37 @@ export interface VideoLesson {
   updatedAt: number;
 }
 
+export interface TranslationParagraph {
+  id: string;
+  source: string;
+  translated: string;
+  edited?: boolean;
+}
+
+export interface TranslationCorrection {
+  id: string;
+  sourceText: string;
+  aiTranslation: string;
+  userCorrection: string;
+  targetLanguage: NativeLanguageCode;
+  note?: string;
+  updatedAt: number;
+}
+
+export interface TranslationRecord {
+  id: string;
+  title: string;
+  targetLanguage: NativeLanguageCode;
+  paragraphs: TranslationParagraph[];
+  summary: string;
+  usedCorrectionsCount: number;
+  createdAt: number;
+}
+
 export interface AppSettings {
   apiKey: string;
   model: string;
+  nativeLanguage: NativeLanguageCode;
   ttsEngine: TtsEngine;
   ttsModel: string;
   showTranslation: boolean;
@@ -160,6 +218,8 @@ export interface BackupBundle {
   memories?: CharacterMemory[];
   avatarOverrides?: Record<string, string>;
   videoLessons?: VideoLesson[];
+  translationCorrections?: TranslationCorrection[];
+  translationHistory?: TranslationRecord[];
 }
 
 export const RECOMMENDED_MODELS = [
@@ -191,6 +251,7 @@ export const RECOMMENDED_TTS_MODELS = [
 export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   model: 'gemini-3.5-flash-lite',
+  nativeLanguage: 'zh-TW',
   ttsEngine: 'gemini',
   ttsModel: 'gemini-3.8-flash-lite-tts',
   showTranslation: true,

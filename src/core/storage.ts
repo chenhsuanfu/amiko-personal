@@ -4,13 +4,15 @@ import type {
   CharacterMemory,
   CharacterProfile,
   ConversationThread,
+  TranslationCorrection,
+  TranslationRecord,
   VideoLesson,
   VocabItem,
 } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
 
 const DB_NAME = 'amiko_personal_db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const SETTINGS_KEY = 'amiko_settings_v1';
 
 const STORES = {
@@ -20,6 +22,8 @@ const STORES = {
   memories: 'character_memories',
   avatars: 'character_avatars',
   videoLessons: 'video_lessons',
+  translationCorrections: 'translation_corrections',
+  translationHistory: 'translation_history',
 } as const;
 
 type StoreName = (typeof STORES)[keyof typeof STORES];
@@ -50,6 +54,12 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.videoLessons)) {
         db.createObjectStore(STORES.videoLessons, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.translationCorrections)) {
+        db.createObjectStore(STORES.translationCorrections, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.translationHistory)) {
+        db.createObjectStore(STORES.translationHistory, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -219,4 +229,38 @@ export async function saveVideoLessonsBatch(lessons: VideoLesson[]): Promise<voi
 
 export async function deleteVideoLesson(id: string): Promise<void> {
   await deleteFromStore(STORES.videoLessons, id);
+}
+
+export async function loadAllTranslationCorrections(): Promise<TranslationCorrection[]> {
+  const items = await getAllFromStore<TranslationCorrection>(STORES.translationCorrections);
+  return items.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function saveTranslationCorrection(item: TranslationCorrection): Promise<void> {
+  await putInStore(STORES.translationCorrections, item);
+}
+
+export async function saveTranslationCorrectionsBatch(items: TranslationCorrection[]): Promise<void> {
+  await putManyInStore(STORES.translationCorrections, items);
+}
+
+export async function deleteTranslationCorrection(id: string): Promise<void> {
+  await deleteFromStore(STORES.translationCorrections, id);
+}
+
+export async function loadTranslationHistory(): Promise<TranslationRecord[]> {
+  const items = await getAllFromStore<TranslationRecord>(STORES.translationHistory);
+  return items.sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
+}
+
+export async function saveTranslationRecord(item: TranslationRecord): Promise<void> {
+  await putInStore(STORES.translationHistory, item);
+}
+
+export async function saveTranslationHistoryBatch(items: TranslationRecord[]): Promise<void> {
+  await putManyInStore(STORES.translationHistory, items.slice(0, 30));
+}
+
+export async function deleteTranslationRecord(id: string): Promise<void> {
+  await deleteFromStore(STORES.translationHistory, id);
 }

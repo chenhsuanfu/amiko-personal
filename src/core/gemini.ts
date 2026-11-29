@@ -6,19 +6,13 @@ import type {
   DifficultyLevel,
   KoreanPoliteness,
   LanguageCode,
+  NativeLanguageCode,
   TranscriptLine,
+  TranslationCorrection,
+  TranslationParagraph,
   WordLookupResult,
 } from '../types';
 import { getLanguageConfig } from './languages';
-import {
-  VIDEO_TRANSCRIPT_SCHEMA,
-  buildManualTranscriptPrompt,
-  buildYouTubeTranscriptPrompt,
-  extractYouTubeVideoId,
-  normalizeYouTubeUrl,
-  parseSrtOrTextTranscript,
-  parseVideoTranscriptPayload,
-} from './youtube';
 import {
   ROLEPLAY_RESPONSE_SCHEMA,
   WORD_LOOKUP_SCHEMA,
@@ -32,6 +26,23 @@ import {
   parseAiTurnPayload,
   parseWordLookupPayload,
 } from './prompts';
+import {
+  TRANSLATION_RESPONSE_SCHEMA,
+  buildPersonalizedTranslationPrompt,
+  createDemoTranslationResult,
+  parseTranslationPayload,
+  selectRelevantCorrections,
+  splitTextIntoParagraphs,
+} from './translate';
+import {
+  VIDEO_TRANSCRIPT_SCHEMA,
+  buildManualTranscriptPrompt,
+  buildYouTubeTranscriptPrompt,
+  extractYouTubeVideoId,
+  normalizeYouTubeUrl,
+  parseSrtOrTextTranscript,
+  parseVideoTranscriptPayload,
+} from './youtube';
 
 export interface RoleplayRequestOptions {
   apiKey: string;
@@ -42,6 +53,7 @@ export interface RoleplayRequestOptions {
   difficulty: DifficultyLevel;
   koreanPoliteness: KoreanPoliteness;
   memoryNotes?: string;
+  nativeLanguage?: NativeLanguageCode;
 }
 
 export async function requestRoleplayTurn(options: RoleplayRequestOptions): Promise<AiTurnPayload> {
@@ -54,6 +66,7 @@ export async function requestRoleplayTurn(options: RoleplayRequestOptions): Prom
     difficulty,
     koreanPoliteness,
     memoryNotes,
+    nativeLanguage = 'zh-TW',
   } = options;
 
   if (!apiKey.trim()) {
@@ -65,7 +78,8 @@ export async function requestRoleplayTurn(options: RoleplayRequestOptions): Prom
     character,
     difficulty,
     koreanPoliteness,
-    memoryNotes
+    memoryNotes,
+    nativeLanguage
   );
   const prompt = formatConversationPrompt(history, userMessage);
 
@@ -95,20 +109,21 @@ export async function lookupWordWithGemini(params: {
   word: string;
   contextSentence: string;
   language: LanguageCode;
+  nativeLanguage?: NativeLanguageCode;
 }): Promise<WordLookupResult> {
-  const { apiKey, model, word, contextSentence, language } = params;
+  const { apiKey, model, word, contextSentence, language, nativeLanguage = 'zh-TW' } = params;
 
   if (!apiKey.trim()) {
     return createDemoWordLookup(word, language);
   }
 
   const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
-  const prompt = buildWordLookupPrompt(word, contextSentence, language);
+  const prompt = buildWordLookupPrompt(word, contextSentence, language, nativeLanguage);
 
   const interaction = await ai.interactions.create({
     model,
     system_instruction:
-      'You are a concise bilingual dictionary assistant for Traditional Chinese learners studying English and Korean. Output strictly valid JSON.',
+      'You are a concise bilingual dictionary assistant for language learners. Output strictly valid JSON.',
     input: prompt,
     store: false,
     response_format: {
@@ -132,19 +147,20 @@ export async function summarizeCharacterMemory(params: {
   character: CharacterProfile;
   existingNotes: string;
   messages: ChatMessage[];
+  nativeLanguage?: NativeLanguageCode;
 }): Promise<string> {
-  const { apiKey, model, character, existingNotes, messages } = params;
+  const { apiKey, model, character, existingNotes, messages, nativeLanguage = 'zh-TW' } = params;
 
   if (!apiKey.trim()) {
     return createDemoMemorySummary(character, existingNotes, messages);
   }
 
   const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
-  const prompt = buildMemorySummaryPrompt(character, existingNotes, messages);
+  const prompt = buildMemorySummaryPrompt(character, existingNotes, messages, nativeLanguage);
 
   const interaction = await ai.interactions.create({
     model,
-    system_instruction: 'You maintain concise, accurate memory notes in Traditional Chinese.',
+    system_instruction: 'You maintain concise, accurate memory notes for a language learning partner.',
     input: prompt,
     store: false,
   });
@@ -156,12 +172,21 @@ export async function summarizeCharacterMemory(params: {
   return text;
 }
 
-// In-memory TTS cache to avoid redundant API calls for repeated playback
+// In-memory TTS cache & locked working TTS model for consistent character voice
 const ttsAudioCache = new Map<string, string>();
 const MAX_TTS_CACHE_ITEMS = 40;
+let lockedTtsModel: string | null = null;
 
 export function clearTtsCache(): void {
   ttsAudioCache.clear();
+  lockedTtsModel = null;
+}
+
+export function normalizeVoiceName(voiceName?: string, language: LanguageCode = 'en'): string {
+  const fallback = language === 'ko' ? 'Leda' : language === 'zh' ? 'Aoede' : 'Aoede';
+  const raw = (voiceName || fallback).trim();
+  if (!raw) return fallback;
+  return raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
 }
 
 export function getTtsCacheKey(
@@ -210,13 +235,13 @@ export function pcm16Base64ToWavDataUrl(base64Pcm: string, sampleRate = 24000): 
   view.setUint32(4, 36 + pcmBytes.length, true);
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // AudioFormat = PCM
-  view.setUint16(22, 1, true); // Channels = 1
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); // ByteRate
-  view.setUint16(32, 2, true); // BlockAlign
-  view.setUint16(34, 16, true); // BitsPerSample
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
   writeStr(36, 'data');
   view.setUint32(40, pcmBytes.length, true);
   wav.set(pcmBytes, 44);
@@ -232,8 +257,9 @@ export async function synthesizeSpeechWithGemini(params: {
   voiceName?: string;
 }): Promise<string> {
   const { apiKey, ttsModel, text, language } = params;
-  const voiceName = params.voiceName || (language === 'ko' ? 'leda' : 'aoede');
-  const cacheKey = getTtsCacheKey(ttsModel, voiceName, language, text);
+  const voiceName = normalizeVoiceName(params.voiceName, language);
+  const effectiveModel = lockedTtsModel ?? ttsModel;
+  const cacheKey = getTtsCacheKey(effectiveModel, voiceName, language, text);
 
   const cached = ttsAudioCache.get(cacheKey);
   if (cached) return cached;
@@ -246,10 +272,11 @@ export async function synthesizeSpeechWithGemini(params: {
   const aiBeta = new GoogleGenAI({ apiKey: apiKey.trim(), apiVersion: 'v1beta' });
 
   const candidateModels = Array.from(
-    new Set([ttsModel, 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'])
+    new Set([effectiveModel, ttsModel, 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'])
   );
 
   let audio: { data?: string; mime_type?: string } | null = null;
+  let usedModel = effectiveModel;
   let lastError: unknown = null;
 
   for (const candidate of candidateModels) {
@@ -265,6 +292,8 @@ export async function synthesizeSpeechWithGemini(params: {
       });
       if (interaction.output_audio?.data) {
         audio = interaction.output_audio;
+        usedModel = candidate;
+        lockedTtsModel = candidate;
         break;
       }
     } catch (err) {
@@ -286,11 +315,12 @@ export async function synthesizeSpeechWithGemini(params: {
       ? pcm16Base64ToWavDataUrl(audio.data, 24000)
       : `data:${audio.mime_type || 'audio/wav'};base64,${audio.data}`;
 
+  const finalKey = getTtsCacheKey(usedModel, voiceName, language, text);
   if (ttsAudioCache.size >= MAX_TTS_CACHE_ITEMS) {
     const oldestKey = ttsAudioCache.keys().next().value;
     if (oldestKey) ttsAudioCache.delete(oldestKey);
   }
-  ttsAudioCache.set(cacheKey, dataUrl);
+  ttsAudioCache.set(finalKey, dataUrl);
 
   return dataUrl;
 }
@@ -302,6 +332,7 @@ export async function transcribeYouTubeWithGemini(params: {
   language: LanguageCode;
   startRange?: string;
   endRange?: string;
+  nativeLanguage?: NativeLanguageCode;
 }): Promise<{ title: string; videoId: string; url: string; lines: TranscriptLine[] }> {
   const videoId = extractYouTubeVideoId(params.url);
   if (!videoId) {
@@ -313,10 +344,16 @@ export async function transcribeYouTubeWithGemini(params: {
     throw new Error('未設定 Gemini API Key');
   }
 
-  const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
-  const prompt = buildYouTubeTranscriptPrompt(params.language, params.startRange, params.endRange);
+  // YouTube video input requires v1beta on Interactions API
+  const aiBeta = new GoogleGenAI({ apiKey: params.apiKey.trim(), apiVersion: 'v1beta' });
+  const prompt = buildYouTubeTranscriptPrompt(
+    params.language,
+    params.startRange,
+    params.endRange,
+    params.nativeLanguage ?? 'zh-TW'
+  );
 
-  const interaction = await ai.interactions.create({
+  const interaction = await aiBeta.interactions.create({
     model: params.model,
     input: [
       { type: 'text', text: prompt },
@@ -349,6 +386,7 @@ export async function translateTranscriptWithGemini(params: {
   model: string;
   rawTranscript: string;
   language: LanguageCode;
+  nativeLanguage?: NativeLanguageCode;
 }): Promise<{ title: string; lines: TranscriptLine[] }> {
   const segments = parseSrtOrTextTranscript(params.rawTranscript);
   if (segments.length === 0) {
@@ -359,7 +397,11 @@ export async function translateTranscriptWithGemini(params: {
   }
 
   const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
-  const prompt = buildManualTranscriptPrompt(params.language, segments);
+  const prompt = buildManualTranscriptPrompt(
+    params.language,
+    segments,
+    params.nativeLanguage ?? 'zh-TW'
+  );
 
   const interaction = await ai.interactions.create({
     model: params.model,
@@ -378,4 +420,61 @@ export async function translateTranscriptWithGemini(params: {
   }
 
   return parseVideoTranscriptPayload(text);
+}
+
+export async function translateTextWithMemory(params: {
+  apiKey: string;
+  model: string;
+  rawText: string;
+  targetLanguage: NativeLanguageCode;
+  allCorrections: TranslationCorrection[];
+}): Promise<{
+  title: string;
+  paragraphs: TranslationParagraph[];
+  summary: string;
+  usedCorrectionsCount: number;
+}> {
+  const paragraphs = splitTextIntoParagraphs(params.rawText);
+  if (paragraphs.length === 0) {
+    throw new Error('請輸入或上傳要翻譯的文字內容');
+  }
+
+  const relevant = selectRelevantCorrections(
+    params.rawText,
+    params.targetLanguage,
+    params.allCorrections
+  );
+
+  if (!params.apiKey.trim()) {
+    const demo = createDemoTranslationResult(paragraphs, params.targetLanguage, relevant.length);
+    return { ...demo, usedCorrectionsCount: relevant.length };
+  }
+
+  const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
+  const prompt = buildPersonalizedTranslationPrompt({
+    paragraphs,
+    targetLanguage: params.targetLanguage,
+    relevantCorrections: relevant,
+  });
+
+  const interaction = await ai.interactions.create({
+    model: params.model,
+    system_instruction:
+      'You are an accurate, style-consistent personal translator who strictly respects user translation memory preferences.',
+    input: prompt,
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: TRANSLATION_RESPONSE_SCHEMA,
+    },
+  });
+
+  const text = interaction.output_text;
+  if (!text) {
+    throw new Error('翻譯未收到回應，請稍後重試。');
+  }
+
+  const parsed = parseTranslationPayload(text, paragraphs);
+  return { ...parsed, usedCorrectionsCount: relevant.length };
 }

@@ -4,12 +4,14 @@ import type {
   CharacterMemory,
   CharacterProfile,
   ConversationThread,
+  TranslationCorrection,
+  TranslationRecord,
   VideoLesson,
   VocabItem,
 } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
 
-export const BACKUP_SCHEMA_VERSION = 3;
+export const BACKUP_SCHEMA_VERSION = 4;
 
 export function createBackupBundle(params: {
   settings: AppSettings;
@@ -19,6 +21,8 @@ export function createBackupBundle(params: {
   memories?: CharacterMemory[];
   avatarOverrides?: Record<string, string>;
   videoLessons?: VideoLesson[];
+  translationCorrections?: TranslationCorrection[];
+  translationHistory?: TranslationRecord[];
 }): BackupBundle {
   const { apiKey: _strippedApiKey, ...safeSettings } = params.settings;
   return {
@@ -31,6 +35,8 @@ export function createBackupBundle(params: {
     memories: params.memories ?? [],
     avatarOverrides: params.avatarOverrides ?? {},
     videoLessons: params.videoLessons ?? [],
+    translationCorrections: params.translationCorrections ?? [],
+    translationHistory: (params.translationHistory ?? []).slice(0, 30),
   };
 }
 
@@ -52,6 +58,12 @@ export function parseBackupBundle(rawJson: string): BackupBundle {
       ? parsed.avatarOverrides
       : {};
   const videoLessons = Array.isArray(parsed.videoLessons) ? parsed.videoLessons : [];
+  const translationCorrections = Array.isArray(parsed.translationCorrections)
+    ? parsed.translationCorrections
+    : [];
+  const translationHistory = Array.isArray(parsed.translationHistory)
+    ? parsed.translationHistory
+    : [];
 
   const { apiKey: _defaultKey, ...defaultSafeSettings } = DEFAULT_SETTINGS;
   const mergedSettings = {
@@ -69,12 +81,13 @@ export function parseBackupBundle(rawJson: string): BackupBundle {
     memories,
     avatarOverrides,
     videoLessons,
+    translationCorrections,
+    translationHistory,
   };
 }
 
 /**
- * Non-destructive merge using hash maps/sets (O(n)) so existing records are preserved
- * and incoming newer records are cleanly integrated (v1, v2, and v3 compatible).
+ * Non-destructive merge using hash maps/sets (O(n)) compatible with v1–v4 backups.
  */
 export function mergeBackupData(
   current: {
@@ -84,6 +97,8 @@ export function mergeBackupData(
     memories?: CharacterMemory[];
     avatarOverrides?: Record<string, string>;
     videoLessons?: VideoLesson[];
+    translationCorrections?: TranslationCorrection[];
+    translationHistory?: TranslationRecord[];
   },
   incoming: BackupBundle
 ): {
@@ -93,6 +108,8 @@ export function mergeBackupData(
   memories: CharacterMemory[];
   avatarOverrides: Record<string, string>;
   videoLessons: VideoLesson[];
+  translationCorrections: TranslationCorrection[];
+  translationHistory: TranslationRecord[];
   stats: {
     addedCharacters: number;
     updatedThreads: number;
@@ -100,6 +117,7 @@ export function mergeBackupData(
     updatedMemories: number;
     updatedAvatars: number;
     addedVideos: number;
+    addedCorrections: number;
   };
 } {
   const charMap = new Map<string, CharacterProfile>();
@@ -168,6 +186,23 @@ export function mergeBackupData(
     }
   }
 
+  const corrMap = new Map<string, TranslationCorrection>();
+  for (const c of current.translationCorrections ?? []) corrMap.set(c.id, c);
+  let addedCorrections = 0;
+  for (const c of incoming.translationCorrections ?? []) {
+    const existing = corrMap.get(c.id);
+    if (!existing || c.updatedAt > existing.updatedAt) {
+      corrMap.set(c.id, c);
+      addedCorrections += 1;
+    }
+  }
+
+  const histMap = new Map<string, TranslationRecord>();
+  for (const h of current.translationHistory ?? []) histMap.set(h.id, h);
+  for (const h of incoming.translationHistory ?? []) {
+    if (!histMap.has(h.id)) histMap.set(h.id, h);
+  }
+
   return {
     customCharacters: Array.from(charMap.values()),
     conversations: Array.from(threadMap.values()),
@@ -175,6 +210,10 @@ export function mergeBackupData(
     memories: Array.from(memMap.values()),
     avatarOverrides: mergedAvatars,
     videoLessons: Array.from(videoMap.values()).sort((a, b) => b.updatedAt - a.updatedAt),
+    translationCorrections: Array.from(corrMap.values()).sort((a, b) => b.updatedAt - a.updatedAt),
+    translationHistory: Array.from(histMap.values())
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 30),
     stats: {
       addedCharacters,
       updatedThreads,
@@ -182,6 +221,7 @@ export function mergeBackupData(
       updatedMemories,
       updatedAvatars,
       addedVideos,
+      addedCorrections,
     },
   };
 }

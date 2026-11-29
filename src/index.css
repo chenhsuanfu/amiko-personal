@@ -70,14 +70,13 @@ button {
 }
 
 .top-header {
-  padding: calc(14px + var(--safe-top)) 16px 12px;
-  background: rgba(11, 17, 32, 0.92);
-  backdrop-filter: blur(12px);
+  padding: calc(10px + var(--safe-top)) 14px 10px;
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -99,11 +98,10 @@ button {
 
 .bottom-nav {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  background: rgba(19, 28, 49, 0.96);
-  backdrop-filter: blur(12px);
+  grid-template-columns: repeat(5, 1fr);
+  background: var(--bg-elevated);
   border-top: 1px solid var(--border);
-  padding: 8px 6px calc(8px + var(--safe-bottom));
+  padding: 5px 4px calc(4px + var(--safe-bottom));
   flex-shrink: 0;
 }
 
@@ -111,11 +109,11 @@ button {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 6px 4px;
-  border-radius: var(--radius-md);
+  gap: 2px;
+  padding: 4px 2px;
+  border-radius: 10px;
   color: var(--text-muted);
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   transition: color 0.15s, background 0.15s;
 }
 

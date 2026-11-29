@@ -65,6 +65,7 @@ export function VideoLibraryView({
           language,
           startRange: startRange.trim() || undefined,
           endRange: endRange.trim() || undefined,
+          nativeLanguage: settings.nativeLanguage,
         });
         const now = Date.now();
         const lesson: VideoLesson = {
@@ -115,6 +116,7 @@ export function VideoLibraryView({
         model: settings.model,
         rawTranscript,
         language,
+        nativeLanguage: settings.nativeLanguage,
       });
       const now = Date.now();
       const lesson: VideoLesson = {
@@ -192,6 +194,7 @@ export function VideoLibraryView({
                 >
                   <option value="en">🇺🇸 英文</option>
                   <option value="ko">🇰🇷 韓文</option>
+                  <option value="zh">🇹🇼 中文</option>
                 </select>
               </div>
 

@@ -1,6 +1,7 @@
 import { Camera, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { CharacterProfile, DifficultyLevel, KoreanPoliteness, LanguageCode } from '../types';
+import { GEMINI_VOICE_OPTIONS } from '../types';
 import { compressAvatarFile } from '../core/image';
 
 interface CustomCharacterModalProps {
@@ -23,6 +24,7 @@ export function CustomCharacterModal({ onCreate, onClose }: CustomCharacterModal
   const [imageError, setImageError] = useState<string | null>(null);
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('intermediate');
   const [politeness, setPoliteness] = useState<KoreanPoliteness>('polite');
+  const [voiceName, setVoiceName] = useState<string>('Aoede');
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const handleFileChange = async (file: File) => {
@@ -43,9 +45,15 @@ export function CustomCharacterModal({ onCreate, onClose }: CustomCharacterModal
     const defaultGreeting =
       language === 'ko'
         ? '안녕하세요! 오늘 어떤 이야기를 나눠 볼까요?'
-        : "Hey! It's great to see you here. What's on your mind today?";
+        : language === 'zh'
+          ? '嗨！很高興認識你，今天想聊些什麼呢？'
+          : "Hey! It's great to see you here. What's on your mind today?";
     const defaultTranslation =
-      language === 'ko' ? '你好！今天想聊些什麼呢？' : '嗨！很高興在這裡見到你。今天想聊些什麼？';
+      language === 'ko'
+        ? '你好！今天想聊些什麼呢？'
+        : language === 'zh'
+          ? 'Hi! Nice to meet you, what would you like to talk about today?'
+          : '嗨！很高興在這裡見到你。今天想聊些什麼？';
 
     const profile: CharacterProfile = {
       id: `custom-${Date.now()}`,
@@ -53,10 +61,12 @@ export function CustomCharacterModal({ onCreate, onClose }: CustomCharacterModal
       avatarEmoji,
       avatarImage,
       accentColor: color,
-      voiceName: language === 'ko' ? 'leda' : 'aoede',
+      voiceName,
       language,
       scenario: scenario.trim(),
-      roleTitle: roleTitle.trim() || (language === 'ko' ? '韓文對話夥伴' : '英文對話夥伴'),
+      roleTitle:
+        roleTitle.trim() ||
+        (language === 'ko' ? '韓文對話夥伴' : language === 'zh' ? '中文對話夥伴' : '英文對話夥伴'),
       personality: personality.trim() || '友善、健談、喜歡自然地引導對話並鼓勵練習。',
       greetingAction: `${name.trim()}微笑著看向你，準備好開始今天的對話。`,
       greetingDialogue: greetingDialogue.trim() || defaultGreeting,
@@ -170,6 +180,7 @@ export function CustomCharacterModal({ onCreate, onClose }: CustomCharacterModal
               >
                 <option value="en">🇺🇸 英文</option>
                 <option value="ko">🇰🇷 韓文</option>
+                <option value="zh">🇹🇼 中文</option>
               </select>
             </div>
 
@@ -185,6 +196,21 @@ export function CustomCharacterModal({ onCreate, onClose }: CustomCharacterModal
                 <option value="advanced">進階 (C1)</option>
               </select>
             </div>
+          </div>
+
+          <div className="field">
+            <label>固定角色聲線（Gemini TTS）</label>
+            <select
+              className="select"
+              value={voiceName}
+              onChange={(e) => setVoiceName(e.target.value)}
+            >
+              {GEMINI_VOICE_OPTIONS.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           {language === 'ko' && (

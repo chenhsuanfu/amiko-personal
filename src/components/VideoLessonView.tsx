@@ -208,6 +208,7 @@ export function VideoLessonView({
         word,
         contextSentence,
         language: lesson.language,
+        nativeLanguage: settings.nativeLanguage,
       });
       setLookupResult(res);
     } catch (err) {

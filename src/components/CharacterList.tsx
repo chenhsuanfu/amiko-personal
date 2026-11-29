@@ -104,6 +104,13 @@ export function CharacterList({
           >
             🇰🇷 韓文
           </button>
+          <button
+            className={`pill ${filter === 'zh' ? 'active' : ''}`}
+            onClick={() => setFilter('zh')}
+            type="button"
+          >
+            🇹🇼 中文
+          </button>
         </div>
 
         <div className="char-grid">

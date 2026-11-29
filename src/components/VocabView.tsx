@@ -94,6 +94,13 @@ export function VocabView({
           >
             🇰🇷 韓文
           </button>
+          <button
+            className={`pill ${langFilter === 'zh' ? 'active' : ''}`}
+            onClick={() => setLangFilter('zh')}
+            type="button"
+          >
+            🇹🇼 中文
+          </button>
         </div>
 
         {filtered.length === 0 ? (

@@ -182,6 +182,7 @@ export function ChatView({
         difficulty: settings.difficulty,
         koreanPoliteness: settings.koreanPoliteness,
         memoryNotes,
+        nativeLanguage: settings.nativeLanguage,
       });
 
       const assistantMsg: ChatMessage = {
@@ -223,6 +224,7 @@ export function ChatView({
         word,
         contextSentence,
         language: character.language,
+        nativeLanguage: settings.nativeLanguage,
       });
       setLookupResult(res);
     } catch (err) {
@@ -522,6 +524,7 @@ export function ChatView({
               character,
               existingNotes: memoryNotes,
               messages,
+              nativeLanguage: settings.nativeLanguage,
             })
           }
           onClose={() => setShowMemoryModal(false)}
